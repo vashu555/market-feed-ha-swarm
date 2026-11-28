@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Lab Panel</title>
+<style>
+:root {
+  --bg: #f5f6f8; --card: #ffffff; --ink: #1b1f24; --muted: #5f6b7a; --line: #dfe3e8; --soft: #eef1f4;
+  --ok: #1f8a4c; --ok-bg: #e3f4ea; --warn: #9a6400; --warn-bg: #fdf0d5; --bad: #c23b32; --bad-bg: #fbe4e2;
+  --info: #2f5fb3; --info-bg: #e3ecfb; --accent: #2f5fb3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --card: #1a1e24; --ink: #e6e9ed; --muted: #a3aebb; --line: #2b313a; --soft: #222831;
+    --ok: #5cc98b; --ok-bg: #173325; --warn: #e7b450; --warn-bg: #3a2d12; --bad: #f07a70; --bad-bg: #3d1d1b;
+    --info: #86aef0; --info-bg: #1b2b45; --accent: #86aef0;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+         padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 18px; margin: 0 0 12px; }
+a { color: var(--accent); }
+main { padding: 20px 24px 32px; display: grid; gap: 20px; max-width: 1500px; margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+.links { display: flex; flex-wrap: wrap; gap: 10px; }
+.links a { text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; background: var(--soft); }
+
+/* top: three big answers */
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+.stat .label { color: var(--muted); }
+.stat .big { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat .big.ok { color: var(--ok); } .stat .big.bad { color: var(--bad); } .stat .big.warn { color: var(--warn); }
+
+/* machines */
+.machines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 1100px) { .machines { grid-template-columns: 1fr; } }
+.mhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+.mname { font-size: 22px; font-weight: 600; }
+.machine.stale { opacity: .6; }
+.line { margin: 10px 0 0; }
+.notice { padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
+
+.pill { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 5px 14px;
+        background: var(--soft); border: 1px solid var(--line); white-space: nowrap; }
+.pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.pill.ok { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.pill.ok::before { background: var(--ok); }
+.pill.warn { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
+.pill.warn::before { background: var(--warn); }
+.pill.bad { background: var(--bad-bg); border-color: transparent; color: var(--bad); }
+.pill.bad::before { background: var(--bad); }
+.pill.info { background: var(--info-bg); border-color: transparent; color: var(--info); }
+.pill.info::before { background: var(--info); }
+.pill.new { animation: pop 1.5s ease-out; }
+@keyframes pop { 0% { box-shadow: 0 0 0 5px var(--info); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.ok-t { color: var(--ok); } .bad-t { color: var(--bad); } .warn-t { color: var(--warn); } .muted { color: var(--muted); }
+
+/* buttons + activity */
+h3 { font-size: 16px; margin: 18px 0 10px; color: var(--muted); font-weight: 600; }
+.btn:disabled.away { cursor: default; opacity: .45; }
+.btn { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--soft); color: var(--ink);
+       border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; cursor: pointer; font: inherit; }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:disabled { cursor: progress; opacity: .6; }
+.btn b { display: block; font-weight: 600; }
+.btn span { display: block; color: var(--muted); }
+.btn.danger b { color: var(--bad); }
+.btn .spin { float: right; color: var(--info); font-weight: 400; }
+.log { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow: auto; }
+.log li { border-left: 4px solid var(--line); padding: 4px 0 6px 12px; margin-bottom: 10px; }
+.log li.ok { border-color: var(--ok); } .log li.failed { border-color: var(--bad); } .log li.running { border-color: var(--info); }
+.log li.guard { border-color: var(--warn); }
+.log li.guard b { color: var(--warn); }
+.log .o { color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Market lab</h1>
+  <div class="links" id="links"></div>
+</header>
+
+<main>
+  <section class="card summary" id="summary" aria-live="polite"></section>
+  <section class="machines" id="machines"></section>
+  <h2 style="margin:6px 0 -6px">Break something, then watch the cards above repair it</h2>
+  <section class="machines">
+    <div class="card"><h2>Mumbai VM</h2>
+      <div data-group="api:mumbai apis:mumbai haproxy:mumbai tunnel:mumbai redis:mumbai generator:mumbai journal:mumbai"></div>
+      <h3>A hung HAProxy (the guard's job)</h3><div data-group="freeze:mumbai unfreeze:mumbai"></div>
+      <h3>Trades database</h3><div data-group="pgstop:mumbai"></div>
+      <h3>The whole VM</h3><div data-group="drain:mumbai activate:mumbai"></div>
+      <h3>Crash the whole VM (lab only)</h3><div data-group="crash:mumbai uncrash:mumbai"></div></div>
+    <div class="card"><h2>Hyderabad VM</h2>
+      <div data-group="api:hyderabad apis:hyderabad haproxy:hyderabad tunnel:hyderabad redis:hyderabad generator:hyderabad journal:hyderabad"></div>
+      <h3>A hung HAProxy (the guard's job)</h3><div data-group="freeze:hyderabad unfreeze:hyderabad"></div>
+      <h3>Trades database</h3><div data-group="pgstop:hyderabad"></div>
+      <h3>The whole VM</h3><div data-group="drain:hyderabad activate:hyderabad"></div>
+      <h3>Crash the whole VM (lab only)</h3><div data-group="crash:hyderabad uncrash:hyderabad"></div></div>
+    <div class="card"><h2>Micro VM (voter)</h2>
+      <div data-group="voter_off voter_on"></div>
+      <h3>Trades database</h3><div data-group="trade failtest pgswitch"></div>
+      <h3>All VMs</h3><div data-group="rolling"></div></div>
+  </section>
+  <section class="card">
+    <h2>What happened</h2>
+    <ul class="log" id="log"><li class="muted" style="border:0">Nothing yet.</li></ul>
+  </section>
+</main>
+
+<script>
+const TOKEN = "__PANEL_TOKEN__";
+// Every button: [title, one short line, confirmation question (only for the big ones)].
+// VM buttons are "<what>:<vm>", the same set for Mumbai and Hyderabad.
+const VM = { mumbai: "Mumbai", hyderabad: "Hyderabad" };
+const OTHER = { mumbai: "Hyderabad", hyderabad: "Mumbai" };
+const VM_ACTIONS = {
+  api:       v => ["Stop one API", "A new one starts by itself"],
+  apis:      v => ["Stop both APIs", `${VM[v]}'s HAProxy uses ${OTHER[v]}'s 2 APIs as backup meanwhile`],
+  haproxy:   v => ["Stop HAProxy", "Swarm restarts it within seconds"],
+  freeze:    v => ["Freeze HAProxy", `Hung, not crashed: Swarm won't fix it, the guard sends users to ${OTHER[v]}`],
+  unfreeze:  v => ["Unfreeze HAProxy", "The guard lets users back in a few seconds later"],
+  tunnel:    v => ["Stop the tunnel connector", `The website keeps working through ${OTHER[v]}`],
+  redis:     v => ["Stop Redis", `${VM[v]}'s price feed pauses ~1 s; the page keeps getting prices from ${OTHER[v]}`],
+  generator: v => ["Stop the price generator", `${VM[v]}'s feed pauses ~1 s; ${OTHER[v]}'s identical feed covers it`],
+  journal:   v => ["Stop the order journal", "Orders still confirm: 2 of 3 journals answer; Swarm restarts it"],
+  drain:     v => [`Lose ${VM[v]}`, `Its market containers move to ${OTHER[v]}; a database primary here fails over`,
+                   `${VM[v]}'s market containers move to ${OTHER[v]}, and ${VM[v]}'s address stops answering until you press 'Bring ${VM[v]} back'. If ${VM[v]} holds the database primary, ${OTHER[v]}'s database takes over within a few seconds (Swarm stops that Postgres itself, so it confirms at once). Nothing outside the lab is touched. Continue?`],
+  activate:  v => [`Bring ${VM[v]} back`, "Its APIs, HAProxy, tunnel and database return"],
+  pgstop:    v => ["Stop Postgres", "Primary: the other VM takes over in ~1 s, trades wait instead of failing. Standby: Swarm restarts it in ~10 s"],
+};
+const ACTION_INFO = {
+  trade:     ["Place a test trade", "BUY NIFTY through the public site: shows which API and database took it"],
+  failtest:  ["Failover test (measured)", "Stops the primary's Postgres while sending a test trade every 0.25 s; reports the takeover time and whether every trade was kept",
+              "This stops the LIVE primary database to prove the failover: the standby takes over in about 1 s and the old primary re-copies itself as the new standby. About 45 test trades (BUY NIFTY, under the panel's test trader id) are stored on the way. Continue?"],
+  pgswitch:  ["Switch the database primary", "Planned move to the other VM: ~2 s pause, nothing lost",
+              "Move the Postgres primary to the other VM? Trading pauses for about 2 seconds; no trade is lost. Continue?"],
+  rolling:   ["Restart all APIs, one by one", "Like a new release, no downtime"],
+  voter_off: ["Stop the voter", "2 of 3 managers left: still fine", "The voter goes offline until you start it again. Continue?"],
+  voter_on:  ["Start the voter again", "It rejoins by itself"],
+};
+for (const v of Object.keys(VM)) for (const [k, f] of Object.entries(VM_ACTIONS)) ACTION_INFO[`${k}:${v}`] = f(v);
+// "Crash" = cut the VM off from the Swarm on NetBird + stop its lab containers. Docker keeps running,
+// so the website, OpenSearch, n8n and the voice services are not touched.
+for (const v of Object.keys(VM)) {
+  ACTION_INFO[`crash:${v}`] = [`Crash ${VM[v]}`, `Swarm loses ${VM[v]} completely; a new Leader if it led, a database failover if it held the primary`,
+    `${VM[v]} disappears from the Swarm: its lab containers stop and it can no longer vote, as in a real crash. If it holds the database primary, ${OTHER[v]}'s database takes over once Swarm marks ${VM[v]} Down: about 10–20 s, or about 45 s if ${VM[v]} is the Swarm Leader (a new Leader is elected first), and ${VM[v]}'s re-copies itself as the standby when it comes back. Docker keeps running, so nothing outside the lab is affected. It reconnects by itself after 15 minutes if you don't press 'Bring back'. Continue?`];
+  ACTION_INFO[`uncrash:${v}`] = [`Bring ${VM[v]} back`, "It rejoins as a follower; its containers return"];
+}
+// Until v1.5 Redis and the generator lived on ONE VM at a time and their buttons were enabled only
+// there. Since v1.6 every VM has its own (identical prices), so no button is limited to one VM.
+const SINGLE = {};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", { hour12: false, hour: "2-digit", minute: "2-digit" });
+const pill = (cls, text, extra = "", tip = "") => `<span class="pill ${cls}${extra}"${tip ? ` title="${esc(tip)}"` : ""}>${esc(text)}</span>`;
+let state = null, seen = {}, lastLog = "";
+const nick = h => ((state && state.machines.find(m => m.node === h)) || {}).name || h;  // Swarm hostname -> "Mumbai VM"
+
+// ---------- buttons ----------
+document.querySelectorAll("[data-group]").forEach(g => {
+  g.innerHTML = g.dataset.group.split(" ").map(id => {
+    const [t, d, ask] = ACTION_INFO[id];
+    return `<button class="btn${ask ? " danger" : ""}" data-act="${id}"><b>${esc(t)}</b><span>${esc(d)}</span></button>`;
+  }).join("");
+});
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]");
+  if (!b || b.disabled) return;
+  const id = b.dataset.act, ask = ACTION_INFO[id][2], word = ACTION_INFO[id][3];
+  if (word) { if ((prompt(ask) || "").trim().toUpperCase() !== word) return; }
+  else if (ask && !confirm(ask)) return;
+  b.disabled = true;
+  const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel-Token": TOKEN },
+                                         body: JSON.stringify({ id }) }).catch(() => null);
+  if (!r || !r.ok) { b.disabled = false; alert("The panel did not accept that. Is the panel window still open?"); }
+  poll();
+});
+
+// ---------- rendering ----------
+function ctrClass(status) {
+  if (/unhealthy|Paused/.test(status)) return "bad";
+  if (/starting/.test(status)) return "warn";
+  return /^Up/.test(status) ? "ok" : "bad";
+}
+function clusterFrame(ms) {
+  return (ms.find(m => m.link === "live" && m.age < 6 && m.frame && m.frame.nodes.length) || {}).frame;
+}
+
+function renderSummary(ms, cf) {
+  const el = document.getElementById("summary");
+  if (!cf) { el.innerHTML = `<div class="stat"><div class="big">Connecting…</div><div class="label">First data takes a few seconds</div></div>`; return; }
+  const leader = cf.nodes.find(n => n.manager === "Leader");
+  const best = ms.map(m => m.frame && m.age < 6 && m.frame.feed).filter(Boolean).sort((a, b) => (b.tick || 0) - (a.tick || 0))[0];
+  const svcs = cf.services.map(s => s.replicas.split("/").map(Number));
+  const allOk = svcs.length && svcs.every(([a, b]) => a === b && b > 0);
+  const waiting = cf.tasks.filter(t => /^Pending|^Assigned|^Preparing|^Starting/.test(t.state)).length;
+  el.innerHTML = `
+    <div class="stat"><div class="label">Boss (Leader)</div>
+      <div class="big ${leader ? "" : "bad"}">${esc(leader ? nick(leader.host) : "None")}</div></div>
+    <div class="stat"><div class="label">Live prices</div>
+      <div class="big ${best ? "ok" : "bad"}">${best ? "Flowing" : "Stopped"}</div></div>
+    <div class="stat"><div class="label">Everything running?</div>
+      <div class="big ${allOk ? "ok" : "warn"}">${allOk ? "Yes" : waiting ? "Repairing…" : "Not yet"}</div></div>
+    ${dbStat(ms, cf)}`;
+}
+
+// Trades database: which VM's Postgres accepts trades right now (primary + not read-only).
+const pgOf = m => (m.frame && m.age !== null && m.age < 6 && !m.frame.crashed && m.frame.pg) || null;
+function dbStat(ms, cf) {
+  const writable = ms.filter(m => { const p = pgOf(m); return p && p.role === "primary" && p.ro === "off"; });
+  const label = (ms.find(m => m.frame && m.frame.pg_label) || {}).frame;
+  const holder = label ? nick(label.pg_label).replace(" VM", "") : "";
+  let big, cls, sub;
+  if (writable.length > 1) { big = "TWO primaries"; cls = "bad"; sub = "should never happen: check the guard"; }
+  else if (writable.length === 1) {
+    const p = pgOf(writable[0]);
+    big = writable[0].name.replace(" VM", ""); cls = "ok";
+    sub = p.sync === "*" && p.streaming ? "primary · copies to the standby (synchronous)" : "primary · alone, no standby copy";
+  } else { big = "Paused"; cls = "bad"; sub = holder ? `no writable primary yet · label on ${holder}` : "no writable primary"; }
+  // The latest promotion a guard reported, with its own measurement (guard.sh "PROMOTED ... ms").
+  const fo = state && state.failover;
+  const last = fo ? `<div class="label" title="${esc(`${fo.why}; Swarm confirmed at ${fo.swarm_ms} ms, label moved at ${fo.label_ms} ms`)}">
+      last failover: <b>${(fo.ms / 1000).toFixed(2)} s</b> · ${esc(fo.vm.replace(" VM", ""))} took over at ${clock(fo.t)}</div>` : "";
+  return `<div class="stat"><div class="label">Trades database</div><div class="big ${cls}">${esc(big)}</div>
+    <div class="label">${esc(sub)}</div>${last}</div>`;
+}
+
+// One line per VM card about its own Postgres.
+function pgLine(m) {
+  const f = m.frame;
+  if (m.id === "micro") return "";
+  const p = f.pg;
+  if (!p) return `<p class="line bad-t">Postgres: not running here${f.containers.length ? "" : " (Swarm restarts it)"}</p>`;
+  if (p.role === "starting" || !p.role) return `<p class="line warn-t">Postgres: starting (or copying the primary's data)</p>`;
+  const n = p.trades === null ? "" : ` · ${p.trades.toLocaleString()} trades`;
+  if (p.role === "primary") {
+    if (p.ro === "on") return `<p class="line warn-t">Postgres: PRIMARY but READ-ONLY (made safe by the guard)${n}</p>`;
+    return p.sync === "*" && p.streaming
+      ? `<p class="line ok-t">Postgres: PRIMARY · takes trades · copies each one to the standby before confirming${n}</p>`
+      : `<p class="line warn-t">Postgres: PRIMARY · takes trades · no standby copying right now${n}</p>`;
+  }
+  return p.recv === "streaming"
+    ? `<p class="line ok-t">Postgres: standby · receiving every change${n}</p>`
+    : `<p class="line warn-t">Postgres: standby · not receiving changes right now · takes over as soon as Swarm confirms the primary is gone${n}</p>`;
+}
+
+function renderMachine(m, cf) {
+  const f = m.frame, stale = m.link !== "live" || m.age === null || m.age > 6;
+  const node = cf && cf.nodes.find(n => n.host === m.node);
+  let status;
+  if (stale) status = pill("bad", "Not answering");
+  else if (!node) status = pill("warn", "Checking…");
+  else if (node.status !== "Ready" || node.manager === "Unreachable") status = pill("bad", "Down");
+  else if (m.id !== "micro" && node.avail !== "Active") status = pill("warn", "Emptied (drained)");
+  else if (node.manager === "Leader") status = pill("info", "Leader");
+  else status = pill("ok", m.id === "micro" ? "Votes only" : "Working");
+
+  let body = "";
+  if (!f) body = `<div class="notice">Connecting…</div>`;
+  else {
+    const prev = seen[m.id] || new Set();
+    seen[m.id] = new Set(f.containers.map(c => c.name));
+    const ctrs = f.containers.map(c => pill(ctrClass(c.status), c.name, prev.size && !prev.has(c.name) ? " new" : "", c.status)).join("");
+    // HAProxy has two pools: api_local (this VM's APIs, used first) and api_remote (the other VM's, backup).
+    // MAINT = spare slot with no API behind it.
+    const slots = f.slots.filter(s => !s.status.startsWith("MAINT"));
+    const upIn = pool => slots.filter(s => s.pool === pool && /^UP/.test(s.status)).length;
+    const localUp = upIn("api_local"), backupUp = upIn("api_remote");
+    const hasHap = f.containers.some(c => c.name === "haproxy");
+    const n = k => `${k} API${k === 1 ? "" : "s"}`;
+    const hap = !hasHap ? ""
+      : !f.lb ? `<p class="line bad-t">HAProxy: not answering (stopped or frozen)</p>`
+      : localUp ? `<p class="line ok-t">HAProxy: uses ${n(localUp)} here · ${backupUp} backup on the other VM</p>`
+      : backupUp ? `<p class="line warn-t">HAProxy: no API here → using ${n(backupUp)} on the other VM</p>`
+      : `<p class="line bad-t">HAProxy: no API reachable</p>`;
+    const tun = f.tunnel === null ? ""
+      : f.tunnel_paused ? `<p class="line warn-t">Tunnel: paused by the guard → Cloudflare sends users to the other VM</p>`
+      : `<p class="line ${f.tunnel > 0 ? "ok-t" : "bad-t"}">Tunnel: ${f.tunnel > 0 ? "connected" : "not connected"}</p>`;
+    // Docker answering but no Swarm view: back from a crash/cut and not yet rejoined (no Leader seen from here).
+    const dockerUp = f.docker !== null && f.docker !== "";
+    const dockerDown = !dockerUp && !f.region && !f.nodes.length && !f.containers.length;
+    const rejoining = dockerUp && !f.nodes.length;
+    const last = f.events.filter(e => e.action === "die" || e.action === "start").slice(-3).reverse()
+      .map(e => `<div class="${e.action === "die" ? "bad-t" : "ok-t"}">${clock(e.t)} · ${esc(e.name)} ${e.action === "die" ? "stopped" : "started"}</div>`).join("");
+    body = f.crashed ? `<div class="notice">Crashed (simulated): cut off from the Swarm. Docker and everything outside the lab keep running here.</div>`
+         : dockerDown ? `<div class="notice">Docker is not answering here.</div>`
+         : rejoining ? `<div class="notice">Docker is running, but this VM sees no Swarm Leader yet: it is rejoining the Swarm. After a network cut this can take up to ~2 minutes (the other VMs ignore it until a new election); its containers start once it is back.</div>` : `
+      <div class="row">${ctrs || `<span class="muted">${m.id === "micro" ? "No containers. It only votes." : "No containers"}</span>`}</div>
+      ${hap}
+      ${tun}
+      ${pgLine(m)}
+      ${last ? `<div class="line">${last}</div>` : ""}`;
+  }
+  return `<article class="card machine${stale ? " stale" : ""}">
+    <div class="mhead"><div class="mname">${esc(m.name)}</div>${status}</div>${body}</article>`;
+}
+
+function renderLog(s) {
+  // Which VM has Redis / the generator right now (from the live container lists).
+  const where = {};
+  for (const m of s.machines) for (const c of (m.frame && m.age < 6 ? m.frame.containers : []))
+    if (SINGLE[c.name]) where[c.name] = m.id;
+  document.querySelectorAll("[data-act]").forEach(b => {
+    const id = b.dataset.act, run = s.running.includes(id);
+    const [kind, vm] = id.split(":");
+    let away = false;
+    if (kind === "pgstop") {
+      // Only when this VM's Postgres is running (it is pinned to its VM; it never moves).
+      const mm = s.machines.find(x => x.id === vm);
+      away = !(mm && pgOf(mm));
+      b.querySelector("span:not(.spin)").textContent = away ? "Postgres is not running on this VM right now" : ACTION_INFO[id][1];
+    } else if (SINGLE[kind]) {
+      const at = where[kind];
+      away = at !== vm;
+      b.querySelector("span:not(.spin)").textContent = away
+        ? (at ? `${SINGLE[kind]} is on ${VM[at] || at} right now` : `${SINGLE[kind]} is not running anywhere right now`)
+        : ACTION_INFO[id][1];
+    }
+    b.disabled = run || away;
+    b.classList.toggle("away", away && !run);
+    const sp = b.querySelector(".spin");
+    if (run && !sp) b.insertAdjacentHTML("afterbegin", '<span class="spin">working…</span>');
+    if (!run && sp) sp.remove();
+  });
+  const sig = JSON.stringify(s.log.map(l => [l.start, l.status]));
+  if (sig === lastLog || !s.log.length) return;
+  lastLog = sig;
+  // Newest first by time: button presses and the guard's own database decisions, interleaved.
+  document.getElementById("log").innerHTML = s.log.slice().sort((a, b) => b.start - a.start).map(l => `<li class="${l.status}">
+    <div><span class="muted">${clock(l.start)}</span> · <b>${esc(l.label)}</b>${l.status === "running" ? " · working…" : l.status === "failed" ? ' · <span class="bad-t">did not work</span>' : ""}</div>
+    ${l.out ? `<div class="o">${esc(l.out)}</div>` : ""}</li>`).join("");
+}
+
+async function poll() {
+  try {
+    state = await (await fetch("/api/state", { cache: "no-store" })).json();
+  } catch { document.getElementById("summary").innerHTML = `<div class="notice">Lost the panel. Is the panel window still open?</div>`; return; }
+  const cf = clusterFrame(state.machines);
+  renderSummary(state.machines, cf);
+  document.getElementById("machines").innerHTML = state.machines.map(m => renderMachine(m, cf)).join("");
+  document.getElementById("links").innerHTML = state.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("");
+  renderLog(state);
+}
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

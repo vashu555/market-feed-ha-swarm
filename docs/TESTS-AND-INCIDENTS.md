@@ -51,3 +51,33 @@ Everything here happened on the live cluster. Times are IST unless marked UTC.
 **Result:** Mumbai Leader; Hyderabad and micro-lb-2 Reachable. All services at full count; both public addresses healthy. The micro VM runs 0 containers and uses about 210 MB (dockerd 105, NetBird 69, containerd 38), with ~300 MB free.
 
 **Trade-off:** the micro VM is in the Mumbai region (fault domain 2; the Mumbai VM is in fault domain 1). That protects against a single host failing, but not against a whole region failing.
+
+## Incident: Mumbai's APIs silently stopped getting prices (2026-11-20 13:22 UTC, found 2026-11-21)
+
+**Symptom:** dashboards served through Mumbai showed "Live" and "Connected to api-1" but **0 ticks**, then "No ticks for 5s; reconnecting", over and over.
+
+**What the checks showed**
+
+| Part | State |
+|---|---|
+| Generator | Publishing normally (418,000+ ticks) |
+| Redis | Healthy; `redis-cli SUBSCRIBE market.ticks` received prices |
+| Hyderabad's api-3/api-4 | Last tick #418,888: fine |
+| Mumbai's api-1/api-2 | Last tick **#10,555**, received 2026-11-20 13:22 UTC, ~28 hours earlier |
+| Redis `PUBSUB NUMSUB market.ticks` | **2** subscribers, not 4 |
+
+**Cause:** the Pub/Sub connection from Mumbai's two APIs to Redis died without either side telling the API (a *half-open* TCP connection: no error, no FIN, just silence). The most likely trigger was Swarm rewriting its network rules on Mumbai during the work on Hyderabad at that time; the exact trigger isn't proven. The API waited for messages with a 1-second timeout, so silence looked exactly like "nothing published yet"; it never reconnected. `/health` only pinged Redis on a *different* connection, which worked, so HAProxy kept sending users to these two APIs.
+
+**Why it showed up only now:** before design v2, HAProxy spread users over all 4 APIs, so a reconnecting page often landed on a working Hyderabad API. Since v2, Mumbai's HAProxy uses its own APIs first, so Mumbai users always landed on a broken one.
+
+**Fix (release 1.1.1)**
+
+1. **Watchdog in the API** (`api/app.py`): the generator sends 4 ticks a second, so 5 seconds of silence means the subscription is suspect. The API drops it and subscribes again on a new connection. Redis connections also get TCP keepalive and connect/read timeouts, so closing a dead connection can't hang.
+2. **`/health` checks the price stream, not just Redis**: the generator also writes its latest sequence number to the key `market.last_seq` (expires after 30 s). An API more than 40 ticks (10 s) behind it reports `"ok":false`, so HAProxy stops sending users there. If the generator itself is down, the key is old or gone and no API is marked down for it.
+
+**Test:** on the live system, Redis's replies to api-1 alone were silently dropped with a firewall rule *inside that container's network* (the same failure, made on purpose). Within ~10 s the API logged `no ticks for 5s; subscribing again`, HAProxy reported `local=1` (api-1 taken out), and users were served by api-2. After the rule was removed, api-1 logged `ticks flowing again` and was back in about 6 s (`local=2`).
+
+**Lessons**
+
+- "Connected" is not "working". A health check should test the thing users need (fresh prices), not only that a dependency answers.
+- A subscriber that only waits can't tell "quiet" from "dead". When the publisher has a steady rhythm, use it: silence longer than a few beats means reconnect.

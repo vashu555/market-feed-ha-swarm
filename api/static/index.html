@@ -5,111 +5,362 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>HA Market Feed Lab</title>
   <style>
-    :root {font-family:system-ui,Segoe UI,Arial,sans-serif;color-scheme:dark;background:#0b1120;color:#e2e8f0}
+    :root {font-family:system-ui,Segoe UI,Arial,sans-serif;color-scheme:light;background:#f5f7fa;color:#1b2333}
     body {margin:0; padding:26px; max-width:1150px; margin-inline:auto}
     h1 {font-size:clamp(22px,4vw,35px);margin:0 0 6px}
-    p {color:#a1abc0;line-height:1.55}
+    p {color:#56627a;line-height:1.55}
     .top {display:flex; justify-content:space-between;gap:12px; flex-wrap:wrap; align-items:start}
-    .flag {background:#362920;color:#f6c475;border:1px solid #aa6c33;padding:6px 10px;border-radius:20px;font-size:12px;font-weight:700}
+    .flag {background:#fff4e0;color:#9a5a00;border:1px solid #f0c27a;padding:6px 10px;border-radius:20px;font-size:12px;font-weight:700}
     .cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:22px 0}
-    .card, .panel {background:#121b30;border:1px solid #25324b;border-radius:13px;padding:17px}
-    .label {font-size:12px;color:#91a2be;margin-bottom:9px}.value {font-size:21px;font-weight:750;font-variant-numeric:tabular-nums}
-    .indicator {display:inline-block;width:9px;height:9px;border-radius:50%;background:#eaa345;margin-right:7px}
-    .indicator.live {background:#38cb98} .indicator.off {background:#f36f78}
+    .card, .panel {background:#ffffff;border:1px solid #dde3ec;box-shadow:0 1px 2px rgba(20,30,50,.04);border-radius:13px;padding:17px;min-width:0}
+    .card.wide {grid-column:span 2}
+    .label {font-size:12px;color:#66738a;margin-bottom:9px}.value {font-size:21px;font-weight:750;font-variant-numeric:tabular-nums}
+    .indicator {display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;background:#d98a1c;margin-right:7px}
+    .indicator.live {background:#1f9d6b} .indicator.off {background:#d64545}
     table {border-collapse:collapse;width:100%; font-variant-numeric:tabular-nums}
-    td,th {border-bottom:1px solid #27344a;padding:11px 9px;text-align:left}
-    th {font-size:12px;color:#91a2be;font-weight:600} td {font-size:14px}
-    .up {color:#52d5a6}.down {color:#fb7e8a}
+    td,th {border-bottom:1px solid #e6eaf0;padding:11px 9px;text-align:left}
+    th {font-size:12px;color:#66738a;font-weight:600} td {font-size:14px}
+    .up {color:#13804f}.down {color:#c53030}
     .panel h2 {margin:0 0 14px;font-size:17px}.layout {display:grid;grid-template-columns:1.2fr 1fr;gap:14px}
-    #log {height:250px;overflow:auto;white-space:pre;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.8;color:#c4d1e2}
-    canvas {display:block;width:100%;height:250px;background:#0e1728;border-radius:10px}
-    .notes {font-size:12px;margin-top:20px;color:#98a8c3}
-    @media(max-width:740px){.layout{grid-template-columns:1fr}body{padding:15px}}
+    #log {height:250px;overflow:auto;white-space:pre;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.8;color:#3b4659}
+    canvas {display:block;width:100%;height:250px;background:#f8fafc;border-radius:10px}
+    .notes {font-size:12px;margin-top:20px;color:#66738a}
+
+    /* Tabs: switching only shows/hides panels; the connections keep feeding both. */
+    .tabs {display:flex;gap:6px;border-bottom:1px solid #dde3ec;margin:0 0 16px}
+    .tab {font:inherit;font-weight:650;font-size:14px;color:#56627a;background:none;border:0;border-bottom:3px solid transparent;padding:10px 16px;cursor:pointer;margin-bottom:-1px}
+    .tab[aria-selected="true"] {color:#1b2333;border-bottom-color:#2f5bd3}
+    .tab:focus-visible {outline:2px solid #2f5bd3;outline-offset:2px;border-radius:6px}
+
+    /* Trade cards */
+    .trade-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+    .tcard {background:#fff;border:1px solid #dde3ec;border-radius:16px;padding:18px;box-shadow:0 2px 8px rgba(20,30,50,.06);display:flex;flex-direction:column;gap:12px}
+    .tcard .head {display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+    .tcard .sym {font-weight:800;font-size:15px;letter-spacing:.04em}
+    .tcard .chg {font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+    .tcard .px {font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;border-radius:8px;padding:2px 4px;margin:0 -4px;transition:background-color .6s}
+    .tcard .px.flash-up {background:#dcf5e9;transition:none} .tcard .px.flash-down {background:#fde2e2;transition:none}
+    .tcard .quote {display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;color:#66738a}
+    .tcard .quote b {display:block;font-size:14px;color:#1b2333;font-variant-numeric:tabular-nums;margin-top:2px}
+    .tcard .btns {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .buy, .sell {font:inherit;font-weight:800;font-size:15px;letter-spacing:.05em;color:#fff;border:0;border-radius:11px;padding:12px 0;cursor:pointer;transition:filter .15s,transform .05s}
+    .buy {background:#13804f} .sell {background:#c53030}
+    .buy:hover, .sell:hover {filter:brightness(1.08)} .buy:active, .sell:active {transform:translateY(1px)}
+    .buy:disabled, .sell:disabled {background:#b8c0cc;cursor:not-allowed;filter:none}
+    .buy:focus-visible, .sell:focus-visible {outline:3px solid #2f5bd3;outline-offset:2px}
+    .notice {min-height:22px;margin:16px 2px;font-size:14px;font-weight:600}
+    .notice.ok {color:#13804f} .notice.err {color:#c53030}
+    .pill {display:inline-block;font-size:11px;font-weight:800;letter-spacing:.04em;padding:3px 8px;border-radius:20px}
+    .pill.BUY {background:#dcf5e9;color:#0f6b42} .pill.SELL {background:#fde2e2;color:#a52828}
+    .pill.wait {background:#fff4e0;color:#9a5a00}
+    .muted {color:#8390a5;font-size:12px}
+    .table-wrap {overflow-x:auto}
+    .feeds {display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:650}
+    .feed {display:flex;align-items:center;gap:2px;white-space:nowrap;overflow:hidden}
+    .feed small {color:#8390a5;font-weight:500;margin-left:6px;overflow:hidden;text-overflow:ellipsis}
+    @media(max-width:740px){.layout{grid-template-columns:1fr}body{padding:15px}.card.wide{grid-column:auto}}
   </style>
 </head>
 <body>
   <div class="top">
     <div>
       <h1>HA Market Data Streaming Lab</h1>
-      <p>Docker Swarm on Oracle Cloud: HAProxy on Mumbai and Hyderabad → four WebSocket APIs (two per VM) → Redis Pub/Sub.</p>
+      <p>Docker Swarm on Oracle Cloud. Mumbai and Hyderabad each run their own price generator, so this page listens to <b>both VMs at once</b> and shows each tick once: a dead VM causes no gap. An order is confirmed once 2 of 3 order journals have it, then it is copied into Postgres.</p>
     </div>
     <span class="flag">SIMULATED DATA · NOT LIVE NSE</span>
   </div>
   <div class="cards">
-    <div class="card"><div class="label">WebSocket</div><div class="value"><span class="indicator" id="indicator"></span><span id="conn">Connecting</span></div></div>
-    <div class="card"><div class="label">Current HAProxy</div><div class="value" id="lb">–</div></div>
-    <div class="card"><div class="label">Connected API replica</div><div class="value" id="api">–</div></div>
-    <div class="card"><div class="label">Ticks received</div><div class="value" id="count">0</div></div>
+    <div class="card wide"><div class="label">Live connections (one per VM)</div><div class="feeds" id="feeds"></div></div>
+    <div class="card"><div class="label">Ticks shown</div><div class="value" id="count">0</div></div>
+    <div class="card"><div class="label">Longest gap between ticks</div><div class="value" id="gap">–</div></div>
+    <div class="card"><div class="label">Trading</div><div class="value"><span class="indicator" id="dbind"></span><span id="db">–</span></div><div class="muted" id="dbsub"></div></div>
   </div>
-  <div class="panel" style="margin-bottom:14px">
-    <h2>Simulated prices</h2>
-    <table><thead><tr><th>Instrument</th><th>Last</th><th>Bid</th><th>Ask</th><th>Change from demo start</th><th>Seq</th></tr></thead><tbody id="market"></tbody></table>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-live" aria-controls="view-live" aria-selected="true">Live prices</button>
+    <button class="tab" role="tab" id="tab-trade" aria-controls="view-trade" aria-selected="false">Trade</button>
   </div>
-  <div class="layout">
-    <div class="panel"><h2>Recent NIFTY ticks</h2><canvas id="chart"></canvas></div>
-    <div class="panel"><h2>WebSocket message log</h2><div id="log" role="log" aria-live="off"></div></div>
-  </div>
-  <p class="notes">Both VM addresses serve this same page; "Current HAProxy" shows which VM's load balancer answered. Try stopping an API container while watching: if your WebSocket was on it, the page reconnects through another API within a few seconds and Swarm starts a replacement. Redis Pub/Sub is transient: missed ticks are not replayed. All prices here are fabricated.</p>
+
+  <section id="view-live" role="tabpanel" aria-labelledby="tab-live">
+    <div class="panel" style="margin-bottom:14px">
+      <h2>Simulated prices</h2>
+      <div class="table-wrap"><table><thead><tr><th>Instrument</th><th>Last</th><th>Bid</th><th>Ask</th><th>Change today</th><th>Tick</th><th>First from</th></tr></thead><tbody id="market"></tbody></table></div>
+    </div>
+    <div class="layout">
+      <div class="panel"><h2>Recent NIFTY ticks</h2><canvas id="chart"></canvas></div>
+      <div class="panel"><h2>Message log</h2><div id="log" role="log" aria-live="off"></div></div>
+    </div>
+  </section>
+
+  <section id="view-trade" role="tabpanel" aria-labelledby="tab-trade" hidden>
+    <div class="trade-grid" id="tcards"></div>
+    <div class="notice" id="notice" role="status" aria-live="polite"></div>
+    <div class="panel">
+      <h2>My trades <span class="muted" id="who"></span></h2>
+      <div class="table-wrap"><table><thead><tr><th>Time</th><th>Side</th><th>Instrument</th><th>Price</th><th>Taken by</th><th>Tick</th><th>Stored in</th></tr></thead><tbody id="trades"><tr><td colspan="7" class="muted">No trades yet.</td></tr></tbody></table></div>
+    </div>
+  </section>
+
+  <p class="notes">Each VM runs its own generator and Redis; both compute the same price for the same tick number from the clock, so this page keeps a live connection to each VM and shows each tick once, from whichever arrives first. If a VM dies, the other connection is already flowing. A Buy fills at the ask and a Sell at the bid of the tick you saw. An order is confirmed once it is saved on 2 of 3 order journals (Mumbai, Hyderabad, micro-lb-2); if a VM does not answer within 0.3 s the page sends the same order to the other VM (it can never be stored twice). Orders are then copied into Postgres; while the database switches over they wait in the journals. All prices here are fabricated.</p>
 <script>
   const $ = id => document.getElementById(id);
   const symbols = ['NIFTY','BANKNIFTY','RELIANCE'];
   const state = {};
-  let n = 0, ws, retryTimer, lastTickAt = Date.now();
+  let n = 0, lastSeq = 0, lastAcceptAt = 0, maxGap = 0;
   const points = [];
+  const fmt = v => v.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // ---- ids: one per browser (who traded) and one per click (stops a double submit) ----
+  function uuid(){
+    if (crypto.randomUUID) return crypto.randomUUID();       // needs https (or localhost)
+    const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = b[6]&15|64; b[8] = b[8]&63|128;
+    const h = [...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+    return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+  }
+  const TRADER = (() => { try { let id = localStorage.getItem('traderId'); if (!id) { id = uuid(); localStorage.setItem('traderId', id); } return id; } catch { return uuid(); } })();
+  $('who').textContent = '(this browser: ' + TRADER.slice(0,8) + ')';
+
+  // ---- tabs ----
+  function showTab(name){
+    for (const t of ['live','trade']) {
+      $('tab-'+t).setAttribute('aria-selected', t === name);
+      $('view-'+t).hidden = t !== name;
+    }
+    try { localStorage.setItem('tab', name); } catch {}
+    if (name === 'live') plot(); else loadTrades();
+  }
+  $('tab-live').onclick = () => showTab('live');
+  $('tab-trade').onclick = () => showTab('trade');
+
+  // ---- the live connections: one per VM ----
+  // market.<domain> -> market-a.<domain> (Mumbai) and market-b.<domain> (Hyderabad): each name reaches
+  // ONE VM only (its own Cloudflare tunnel). The server can also list them (/config, used in the lab).
+  const feeds = [];
+  function addFeed(name, host){
+    if (!feeds.some(f => f.host === host)) feeds.push({name, host, ws:null, open:false, lastTickAt:0, api:'', region:'', status:null});
+  }
+  function derivedHosts(){
+    const h = location.hostname, port = location.port ? ':' + location.port : '';
+    if (/^[\d.]+$/.test(h) || h === 'localhost' || !h.includes('.')) return [];
+    const [first, ...rest] = h.split('.');
+    const base = first.replace(/-[ab]$/, '');
+    return [`${base}-a.${rest.join('.')}${port}`, `${base}-b.${rest.join('.')}${port}`];
+  }
+  const httpBase = host => location.protocol + '//' + host;
+  function startFeed(f){
+    clearTimeout(f.retry);
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + f.host + '/ws/market');
+    f.ws = ws;
+    ws.onopen = () => { f.open = true; f.lastTickAt = Date.now(); log(`${f.name}: connected`); renderFeeds(); };
+    ws.onmessage = e => {
+      let t; try { t = JSON.parse(e.data); } catch { return; }
+      if (t.type === 'hello' || t.type === 'status') { f.api = t.api; f.region = t.region; f.status = {...t, at: Date.now()}; renderFeeds(); renderTrading(); return; }
+      if (t.type !== 'tick') return;
+      f.lastTickAt = Date.now();
+      accept(t, f);
+    };
+    ws.onclose = () => {
+      if (f.ws !== ws) return;
+      if (f.open) log(`${f.name}: connection lost; the other VM keeps the prices flowing`);
+      f.open = false; f.status = null; renderFeeds(); renderTrading();
+      f.retry = setTimeout(() => startFeed(f), 1000);
+    };
+    ws.onerror = () => ws.close();
+  }
+  // A connection to a VM that lost power can stay "open" with nothing arriving: 2 s of silence = dead.
+  setInterval(() => {
+    for (const f of feeds) if (f.open && Date.now() - f.lastTickAt > 2000) { log(`${f.name}: no ticks for 2 s; reconnecting`); f.ws.close(); }
+  }, 500);
+
+  function accept(t, f){
+    const now = Date.now();
+    // Each tick number is shown once, from whichever VM delivers it first. (After 1 s without any new
+    // tick, a lower number is accepted too, so a VM whose clock is a little ahead can't block the other.)
+    if (t.sequence <= lastSeq && now - lastAcceptAt < 1000) return;
+    if (lastAcceptAt && document.visibilityState === 'visible') {
+      maxGap = Math.max(maxGap, now - lastAcceptAt); $('gap').textContent = (maxGap/1000).toFixed(2) + ' s';
+    }
+    lastSeq = t.sequence; lastAcceptAt = now;
+    t.via = f.name;
+    const first = !state[t.symbol];
+    n++; $('count').textContent = n.toLocaleString(); row(t); card(t);
+    if (first) setButtons();
+    if (t.symbol === 'NIFTY') { points.push(t.price); if (points.length > 75) points.shift(); plot(); }
+    log(`${t.sequence}  ${t.symbol.padEnd(10)} ${t.price.toFixed(2)}  first from ${f.name}`);
+  }
+  // Hidden tabs get their timers slowed down, so the gap counter restarts when the tab is shown again.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') lastAcceptAt = 0; });
+
+  function renderFeeds(){
+    $('feeds').innerHTML = feeds.map(f => {
+      const cls = f.open && Date.now() - f.lastTickAt < 2000 ? 'live' : (f.open ? '' : 'off');
+      const who = f.open ? (f.api ? `${esc(f.api)} @ ${esc(f.region)}` : 'connected') : 'reconnecting…';
+      return `<div class="feed"><span class="indicator ${cls}"></span>${esc(f.name)}<small>${esc(f.host)} · ${who}</small></div>`;
+    }).join('') || '<span class="muted">Looking for the VMs…</span>';
+  }
+  setInterval(renderFeeds, 1000);
+
+  // ---- live prices tab ----
   function row(t) {
     state[t.symbol] = t;
     $('market').innerHTML = symbols.map(s => {
-      const x=state[s]; if(!x || typeof x.price !== 'number') return `<tr><td>${s}</td><td colspan="5">Waiting for ticks...</td></tr>`;
-      return `<tr><td><b>${s}</b></td><td>${x.price.toFixed(2)}</td><td>${x.bid.toFixed(2)}</td><td>${x.ask.toFixed(2)}</td><td class="${x.change_pct>=0?'up':'down'}">${x.change_pct>=0?'+':''}${x.change_pct.toFixed(3)}%</td><td>${x.sequence}</td></tr>`;
+      const x=state[s]; if(!x || typeof x.price !== 'number') return `<tr><td>${s}</td><td colspan="6">Waiting for ticks...</td></tr>`;
+      return `<tr><td><b>${s}</b></td><td>${x.price.toFixed(2)}</td><td>${x.bid.toFixed(2)}</td><td>${x.ask.toFixed(2)}</td><td class="${x.change_pct>=0?'up':'down'}">${x.change_pct>=0?'+':''}${x.change_pct.toFixed(3)}%</td><td>${x.sequence}</td><td>${esc(x.via)}</td></tr>`;
     }).join('');
   }
-  function log(message) { const target=$('log'); target.textContent=message+'\n'+target.textContent.slice(0,9000); }
+  function log(message) { const target=$('log'); target.textContent=new Date().toLocaleTimeString()+'  '+message+'\n'+target.textContent.slice(0,9000); }
   function plot() {
-    const c=$('chart'), ctx=c.getContext('2d'), dpr=window.devicePixelRatio||1;
+    const c=$('chart'); if (c.offsetParent === null) return;    // hidden tab: draw when shown
+    const ctx=c.getContext('2d'), dpr=window.devicePixelRatio||1;
     const w=c.clientWidth, h=c.clientHeight;
     c.width=Math.round(w*dpr); c.height=Math.round(h*dpr); ctx.scale(dpr,dpr);
-    ctx.clearRect(0,0,w,h); ctx.fillStyle='#0e1728';ctx.fillRect(0,0,w,h);
+    ctx.clearRect(0,0,w,h); ctx.fillStyle='#f8fafc';ctx.fillRect(0,0,w,h);
     if(points.length<2)return;
     const lo=Math.min(...points),hi=Math.max(...points),pad=Math.max(1,(hi-lo)*.15);
-    ctx.strokeStyle='#2d3c55';ctx.lineWidth=1;
+    ctx.strokeStyle='#e3e8ef';ctx.lineWidth=1;
     for(let j=1;j<=3;j++){const y=h*j/4;ctx.beginPath();ctx.moveTo(10,y);ctx.lineTo(w-10,y);ctx.stroke()}
-    ctx.strokeStyle='#49d6af';ctx.lineWidth=2;ctx.beginPath();
+    ctx.strokeStyle='#13804f';ctx.lineWidth=2;ctx.beginPath();
     points.forEach((p,i)=>{const x=12+(w-24)*i/(points.length-1);const y=h-12-(h-24)*(p-lo+pad)/(hi-lo+2*pad);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)});
-    ctx.stroke();ctx.fillStyle='#a7b4cf';ctx.font='12px system-ui';ctx.fillText(`NIFTY ${points[points.length-1].toFixed(2)} (demo)`,12,18);
+    ctx.stroke();ctx.fillStyle='#56627a';ctx.font='12px system-ui';ctx.fillText(`NIFTY ${points[points.length-1].toFixed(2)} (demo)`,12,18);
   }
-  // "api-3 @ oci-hyderabad": which API replica, on which VM.
-  const apiLabel = (api, region) => region ? `${api} @ ${region}` : api;
-  async function refreshIdentity(){
+
+  // ---- trade tab: one card per instrument ----
+  $('tcards').innerHTML = symbols.map(s => `
+    <div class="tcard" id="card-${s}">
+      <div class="head"><span class="sym">${s}</span><span class="chg" id="chg-${s}">–</span></div>
+      <div class="px" id="px-${s}">Waiting…</div>
+      <div class="quote"><div>Bid (you sell at)<b id="bid-${s}">–</b></div><div>Ask (you buy at)<b id="ask-${s}">–</b></div></div>
+      <div class="btns">
+        <button class="buy" data-sym="${s}" data-side="BUY">BUY</button>
+        <button class="sell" data-sym="${s}" data-side="SELL">SELL</button>
+      </div>
+    </div>`).join('');
+  function card(t){
+    const px = $('px-'+t.symbol); if (!px) return;
+    const prev = parseFloat(px.dataset.v);
+    px.textContent = fmt(t.price); px.dataset.v = t.price;
+    if (!isNaN(prev) && t.price !== prev) {
+      px.className = 'px ' + (t.price > prev ? 'flash-up' : 'flash-down');
+      requestAnimationFrame(() => requestAnimationFrame(() => px.className = 'px'));
+    }
+    $('bid-'+t.symbol).textContent = fmt(t.bid); $('ask-'+t.symbol).textContent = fmt(t.ask);
+    const c = $('chg-'+t.symbol); c.textContent = (t.change_pct>=0?'+':'') + t.change_pct.toFixed(3) + '%'; c.className = 'chg ' + (t.change_pct>=0?'up':'down');
+  }
+  // Trading is live if ANY connected VM says it can save orders (2 of 3 journals answer).
+  const liveStatus = () => feeds.filter(f => f.open && f.status && Date.now() - f.status.at < 3000);
+  const tradingLive = () => liveStatus().some(f => f.status.trading);
+  function renderTrading(){
+    const live = liveStatus(), ok = live.some(f => f.status.trading);
+    const best = live.find(f => f.status.trading) || live[0];
+    $('db').textContent = ok ? 'Live' : (live.length ? 'Paused' : '–');
+    $('dbind').className = 'indicator ' + (ok ? 'live' : 'off');
+    $('dbsub').textContent = best ? `journals ${best.status.journals}/${best.status.journals_total} · database ${best.status.db || 'switching'}` : '';
+    setButtons();
+  }
+  setInterval(renderTrading, 1000);
+  function setButtons(){
+    const live = tradingLive();
+    document.querySelectorAll('.buy,.sell').forEach(b => b.disabled = !live || !state[b.dataset.sym] || b.dataset.busy === '1');
+  }
+  function notice(text, ok){ const el=$('notice'); el.textContent=text; el.className='notice '+(ok?'ok':'err'); }
+
+  // The VMs to try, best first: those with a live connection, freshest ticks first.
+  function orderedHosts(){
+    const live = feeds.filter(f => f.open).sort((a, b) => b.lastTickAt - a.lastTickAt);
+    return [...live, ...feeds.filter(f => !f.open)].map(f => f.host);
+  }
+  async function post(host, order, ms){
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms);
     try {
-      const r=await fetch('/whoami',{cache:'no-store'}); const x=await r.json();
-      // X-LB-Node is set by HAProxy (swarm/haproxy-swarm.cfg) to the VM it runs on.
-      $('lb').textContent = r.headers.get('X-LB-Node')||'Unknown';
-      if (x.served_by && (!ws || ws.readyState !== WebSocket.OPEN)) $('api').textContent=apiLabel(x.served_by, x.region);
-    } catch { $('lb').textContent='Reconnecting'; }
+      const r = await fetch(httpBase(host) + '/api/trades', {method:'POST', signal: ctl.signal,
+        headers:{'Content-Type':'application/json','X-Trader-Id':TRADER}, body:JSON.stringify(order)});
+      return {r, x: await r.json().catch(() => ({})), host};
+    } finally { clearTimeout(timer); }
   }
-  function connect(){
-    clearTimeout(retryTimer);
-    $('conn').textContent='Connecting';$('indicator').className='indicator';
-    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/market';
-    ws=new WebSocket(url);
-    ws.onopen=()=>{lastTickAt=Date.now();$('conn').textContent='Live';$('indicator').className='indicator live';refreshIdentity();};
-    ws.onmessage=e=>{
-      let t;try{t=JSON.parse(e.data)}catch{return}
-      if(t.type==='hello'){$('api').textContent=apiLabel(t.api,t.region);log('Connected to '+apiLabel(t.api,t.region));return}
-      if(t.type!=='tick')return;
-      lastTickAt=Date.now();
-      n++;$('count').textContent=n.toLocaleString();row(t);
-      if(t.symbol==='NIFTY'){points.push(t.price);if(points.length>75)points.shift();plot()}
-      log(`${t.sequence}  ${t.symbol.padEnd(10)} ${t.price.toFixed(2)}  via ${$('api').textContent}`);
-    };
-    ws.onclose=()=>{$('conn').textContent='Disconnected';$('indicator').className='indicator off';log('Socket closed; retry in 2 seconds');retryTimer=setTimeout(connect,2000)};
-    ws.onerror=()=>ws.close();
+  // One order id per click. Sent to the best VM; if no answer within 0.3 s (or an error), the SAME
+  // order goes to the other VM too. The journals keep one copy per order id, so it can't be stored twice.
+  function sendOrder(order){
+    const hosts = orderedHosts(), queue = [...hosts, ...hosts];
+    return new Promise(resolve => {
+      let done = false, inflight = 0, last = null;
+      const finish = v => { if (!done) { done = true; resolve(v); } };
+      const next = () => {
+        if (done) return;
+        const host = queue.shift();
+        if (!host) { if (!inflight) finish(last); return; }
+        inflight++;
+        post(host, order, 2500).then(res => {
+          inflight--;
+          if (res.r.ok || (res.r.status >= 400 && res.r.status < 500)) return finish(res);
+          last = res; next();
+        }).catch(() => { inflight--; next(); });
+      };
+      next();
+      setTimeout(() => { if (!done) next(); }, 300);    // hedge: the other VM, same order id
+      setTimeout(() => finish(last), 6000);
+    });
+  }
+
+  async function trade(symbol, side, btn){
+    const t = state[symbol];
+    const order = {order_id: uuid(), symbol, side, shown_price: t ? (side==='BUY' ? t.ask : t.bid) : null, tick_seq: t ? t.sequence : null};
+    btn.dataset.busy = '1'; setButtons(); notice(`Sending ${side} ${symbol}…`, true);
+    const started = performance.now();
+    try {
+      const res = await sendOrder(order);
+      const ms = Math.round(performance.now() - started);
+      if (res && res.r.ok) {
+        const x = res.x, verb = side === 'BUY' ? 'Bought' : 'Sold';
+        notice(`✓ ${verb} ${symbol} at ${fmt(x.price)} · taken by ${x.api} @ ${x.region} · saved on ${x.copies} of ${x.journals_total} journals · ${ms} ms`, true);
+      } else if (res) {
+        notice(`✗ NOT CONFIRMED: ${side} ${symbol}. ${res.x.detail ? String(res.x.detail) : `HTTP ${res.r.status}`} Check "My trades" before placing it again.`, false);
+      } else {
+        notice(`✗ NOT CONFIRMED: no VM answered. Check "My trades" below before placing it again.`, false);
+      }
+      loadTrades();
+    } finally { btn.dataset.busy = ''; setButtons(); }
+  }
+  $('tcards').addEventListener('click', e => { const b = e.target.closest('button[data-side]'); if (b && !b.disabled) trade(b.dataset.sym, b.dataset.side, b); });
+
+  async function loadTrades(){
+    if ($('view-trade').hidden) return;
+    for (const host of orderedHosts()) {
+      try {
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 2500);
+        const r = await fetch(httpBase(host) + '/api/trades', {headers:{'X-Trader-Id':TRADER}, cache:'no-store', signal: ctl.signal});
+        clearTimeout(timer);
+        if (!r.ok) continue;
+        const x = await r.json();
+        $('trades').innerHTML = x.trades.length ? x.trades.map(t => `<tr>
+          <td>${new Date(t.created_at).toLocaleTimeString()}</td><td><span class="pill ${esc(t.side)}">${esc(t.side)}</span></td>
+          <td><b>${esc(t.symbol)}</b></td><td>${fmt(t.price)}</td><td>${esc(t.api)} @ ${esc(t.region)}</td><td>${esc(t.tick_seq)}</td>
+          <td>${t.db ? esc(t.db) : '<span class="pill wait">journals · moving to database</span>'}</td></tr>`).join('')
+          : '<tr><td colspan="7" class="muted">No trades yet.</td></tr>';
+        return;
+      } catch {}
+    }
+  }
+  setInterval(loadTrades, 3000);
+
+  // ---- start ----
+  async function start(){
+    let listed = [];
+    try { const r = await fetch('/config', {cache:'no-store'}); if (r.ok) listed = (await r.json()).feeds || []; } catch {}
+    const hosts = listed.length ? listed : derivedHosts();
+    hosts.forEach((h, i) => addFeed(`VM ${String.fromCharCode(65 + i)}`, h));
+    if (!feeds.length) addFeed('This server', location.host);
+    feeds.forEach(startFeed); renderFeeds();
+    // If neither per-VM name works (e.g. not set up for this domain), also use the page's own address.
+    setTimeout(() => {
+      if (!feeds.some(f => f.open) && !feeds.some(f => f.host === location.host)) { addFeed('This server', location.host); startFeed(feeds[feeds.length - 1]); }
+    }, 4000);
   }
   row({symbol:'NIFTY'});
-  connect();setInterval(refreshIdentity,2500);
-  // A WebSocket can stall without a close frame (VM or network failure between the VMs).
-  // Reconnect if live ticks are absent for five seconds.
-  setInterval(()=>{if(ws && ws.readyState === WebSocket.OPEN && Date.now()-lastTickAt>5000){log('No ticks for 5s; reconnecting');ws.close()}},1000);
+  setButtons();
+  try { if (localStorage.getItem('tab') === 'trade') showTab('trade'); } catch {}
+  start();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {});
   window.addEventListener('resize',plot);
 </script>
 </body>

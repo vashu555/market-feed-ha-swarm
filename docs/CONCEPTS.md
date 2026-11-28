@@ -24,7 +24,7 @@ Short answers to the questions that come up when explaining this setup.
 | **Majority (quorum)** | Managers act only when more than half agree. 3 managers survive 1 failure; 2 managers survive none; 5 survive 2. |
 | **replicas vs global** | `replicas: 4` = exactly 4 copies, anywhere allowed. `mode: global` = exactly one per node (HAProxy). |
 | **Placement** | `max_replicas_per_node: 2` + spread by the `region` label = 2 APIs per VM. Without rules, Swarm picks the node with the fewest tasks. |
-| **Config** | HAProxy's file is stored in Swarm as `market_haproxy_v1`. Configs can't be edited; you create `_v2`. |
+| **Config** | HAProxy's file is stored in Swarm as `market_haproxy_v2` (the guard's script as `market_guard_v1`). Configs can't be edited; you create the next version (`_v3`). |
 
 ## Networking
 
@@ -41,7 +41,7 @@ Short answers to the questions that come up when explaining this setup.
 
 | Who checks | What | Why |
 |---|---|---|
-| **HAProxy** | `GET /health` every 2 s; DOWN after 3 fails, UP after 2 passes | `/health` also pings Redis. An API that can't reach Redis has no prices, so users shouldn't be sent there. |
+| **HAProxy** | `GET /health` every 2 s; DOWN after 3 fails, UP after 2 passes | `/health` asks Redis for the generator's latest tick number (`market.last_seq`) and fails if Redis doesn't answer or this API is more than 40 ticks (10 s) behind. An API without fresh prices shouldn't get users. |
 | **Swarm** | `GET /whoami` every 5 s; restart after 3 fails | `/whoami` only checks that the process answers. If Swarm used `/health`, a Redis outage would make Swarm restart all 4 APIs in a loop, and that wouldn't fix anything. |
 
 ## Redis Pub/Sub, end to end
@@ -51,4 +51,4 @@ Short answers to the questions that come up when explaining this setup.
 3. Each API's background task receives it and puts it in a queue per browser (max 100; if full, the oldest is dropped).
 4. Each browser's WebSocket sends it on. The page draws it.
 
-Anyone not connected at that moment misses it. Redis Streams would allow replay if that's ever needed.
+Anyone not connected at that moment misses it. Each API resubscribes if it hears nothing for 5 s, because a dead connection can look exactly like a quiet one. Redis Streams would allow replay if that's ever needed.

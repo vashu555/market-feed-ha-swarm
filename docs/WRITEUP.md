@@ -5,11 +5,11 @@ A simulated live-price dashboard runs on Docker Swarm across two Oracle Cloud VM
 ## At a glance
 
 ```
-   Users ──► http://155.248.248.83:18080      http://129.225.106.211:18080 ◄── Users
+                 Users ──► https://market.<your-domain> (Cloudflare Tunnel)
                     │                                     │
              HAProxy (Mumbai)                     HAProxy (Hyderabad)
-                    │  ╲_________________________________╱ │
-                    ▼   each HAProxy uses all 4 APIs        ▼
+                    │  ╲........ backup only ...........╱ │
+                    ▼   own VM's APIs first                 ▼
               api-1   api-2                           api-3   api-4
                     ╲      ╲                         ╱      ╱
                      ╲──────╲─────── Redis ─────────╱──────╱      (lives on either VM)
@@ -19,7 +19,7 @@ A simulated live-price dashboard runs on Docker Swarm across two Oracle Cloud VM
    micro VM (Mumbai, 1 GB): 3rd Swarm manager - votes only, runs no containers
 ```
 
-Each HAProxy also sends users to the other VM's APIs, and Swarm may move Redis or the generator to either VM.
+Each HAProxy uses the other VM's APIs only when its own VM has no healthy API, and Swarm may move Redis or the generator to either VM.
 
 ## The machines
 
@@ -29,19 +29,20 @@ Each HAProxy also sends users to the other VM's APIs, and Swarm may move Redis o
 | `oci-hyderabad` | 129.225.106.211 | 100.93.253.177 | Manager, active | 1 HAProxy, 2 APIs, plus whatever Swarm places there |
 | `micro-lb-2` (Oracle Always Free micro, 1 GB) | 130.210.102.140 | 100.93.99.47 | Manager, **drained** | Nothing: it is the tie-breaking vote |
 
-Open the dashboard at **https://market.<your-domain>**. Cloudflare Tunnel sends you to whichever VM is alive; see [CLOUDFLARE-TUNNEL.md](CLOUDFLARE-TUNNEL.md). Each VM also answers directly at **http://155.248.248.83:18080** and **http://129.225.106.211:18080**.
+Open the dashboard at **https://market.<your-domain>**. Cloudflare Tunnel sends you to whichever VM is alive; see [CLOUDFLARE-TUNNEL.md](CLOUDFLARE-TUNNEL.md). That is the only way in: each VM's port 18080 is closed to the internet.
 
-Both VMs are Oracle Cloud ARM machines (4 CPU, 23 GB, Ubuntu 24.04). Only TCP 18080 is open to the internet; all Swarm traffic runs inside NetBird.
+Both VMs are Oracle Cloud ARM machines (4 CPU, 23 GB, Ubuntu 24.04). No lab port is open to the internet; all Swarm traffic runs inside NetBird.
 
 ## How it works
 
-Five parts, each a Docker container that Swarm keeps alive:
+Six parts; all but NetBird are Docker containers that Swarm keeps alive:
 
 1. **NetBird** joins the three machines into one private, encrypted network (`100.x` addresses), across regions and through NAT. Swarm talks only over it.
 2. **Swarm** (3 managers; a majority is 2) keeps the desired state from [`swarm/stack.yaml`](../swarm/stack.yaml): 4 APIs (max 2 per VM), 1 HAProxy per VM, 1 Redis, 1 generator. The Leader restarts or moves anything that stops.
 3. **The generator** publishes 4 simulated prices a second to Redis.
 4. **Redis** relays each price to all 4 APIs (Pub/Sub). It stores nothing.
-5. **Each VM's HAProxy** takes users on port 18080 and shares them across all 4 APIs, skipping any whose `/health` check fails. Each API pushes prices to its browsers over a WebSocket.
+5. **Each VM's HAProxy** takes users from its VM's tunnel connector and sends each new viewer to the least busy healthy API on its own VM, falling back to the other VM's APIs only if none is healthy. Each API pushes prices to its browsers over a WebSocket.
+6. **The guard** (one per VM) pauses its VM's tunnel connector when that HAProxy can't serve, and stops Redis/the generator on a VM that has lost contact with the Swarm, so two "exchanges" never run at once.
 
 Images are built once on Mumbai and copied to Hyderabad, so both VMs run identical code.
 

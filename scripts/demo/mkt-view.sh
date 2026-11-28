@@ -38,8 +38,9 @@ echo; echo "--- Containers ON THIS MACHINE ---"
 out=$(t docker ps --filter name=market_ --format '{{.Names}}  {{.Status}}' | short | sort)
 if [ -n "$out" ]; then echo "$out"; else echo "(none: Swarm puts no containers here)"; fi
 if t docker ps -q --filter name=market_haproxy | grep -q .; then
-  echo; echo "--- This VM's HAProxy: which API slots are UP ---"
-  curl -s -m 1 "http://127.0.0.1:18404/stats;csv" | awk -F, '$1=="api_pool" && $2!="BACKEND" && $18!~/MAINT/ {printf "%s=%s  ", $2, $18} END {print ""}'
+  echo; echo "--- This VM's HAProxy: APIs here (used first) / on the other VM (backup) ---"
+  curl -s -m 1 "http://127.0.0.1:18404/stats;csv" | awk -F, '($1=="api_local" || $1=="api_remote") && $2!="BACKEND" && $18~/^UP/ {printf "%s=%s  ", $2, $18} END {print ""}'
+  echo "lb-health: $(curl -s -m 1 http://127.0.0.1:18080/lb-health || echo 'no answer')"
   U=http://127.0.0.1:18080
 else
   # No HAProxy here (the voter): ask the current Leader's HAProxy over NetBird.

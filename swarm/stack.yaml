@@ -1,9 +1,22 @@
 # The market feed stack: 3 Swarm managers joined over NetBird.
 #   Mumbai VM    (label region=mumbai)     runs containers
 #   Hyderabad VM (label region=hyderabad)  runs containers
-#   micro-lb-2   (drained)                 votes only, runs nothing
-# Services: 2 HAProxy (one per VM, mode: global) + 4 APIs (2 per VM) + 1 Redis + 1 generator
+#   micro-lb-2   (drained)                 votes; runs no Swarm task, only the 3rd order journal
+#                                          (a plain container: scripts/journal-micro.sh)
+# Services: 2 HAProxy (one per VM, mode: global) + 4 APIs (2 per VM)
+#           + per VM: 1 Redis + 1 generator (identical prices on both VMs) + 1 order journal
 #           + 2 Cloudflare Tunnel connectors (one per VM, mode: global) for https://market.<your-domain>
+#           + 2 per-VM tunnel connectors (vmtunnel_mumbai, vmtunnel_hyderabad): market-a / market-b
+#             reach ONE VM each, so the browser can keep a live connection to both VMs
+#           + 2 guards (one per VM, mode: global): pause the VM's tunnel connector when its HAProxy
+#             can't serve, and run the Postgres failover (swarm/guard.sh)
+#           + 2 Postgres for the trades (pg_hyderabad, pg_mumbai): one primary, one standby
+#
+# Postgres needs, once, BEFORE the first deploy with it: two secrets and the pg-primary label
+#   scripts/pg-setup.sh
+#
+# The site is reachable ONLY through Cloudflare: port 18080 is closed to the internet on each VM
+# by scripts/origin-lock.sh (run once per VM).
 #
 # The tunnel needs a Swarm secret BEFORE the first deploy (see docs/CLOUDFLARE-TUNNEL.md):
 #   scripts/demo/set-tunnel-token.ps1   (asks for the token without showing it, creates cf_tunnel_token)
@@ -24,7 +37,10 @@ x-logging: &bounded-logging
     max-file: "3"
 
 services:
-  redis:
+  # Prices: one Redis + one generator PER VM, pinned there. Both generators compute the same price
+  # for the same tick number from the clock (generator/main.py), so nothing has to move when a VM
+  # dies: the other VM's copy is already running. Every API listens to both Redis servers.
+  redis_mumbai: &redis
     image: redis:7.4-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     networks: [data_net]
@@ -35,33 +51,92 @@ services:
       retries: 10
     deploy:
       replicas: 1
-      # No placement constraint on purpose: if its VM dies, Swarm restarts it on the other VM.
-      restart_policy: {condition: any, delay: 2s}
+      placement: {constraints: [node.labels.region == mumbai]}
+      restart_policy: {condition: any, delay: 1s}
     logging: *bounded-logging
 
-  generator:
+  redis_hyderabad:
+    <<: *redis
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == hyderabad]}
+      restart_policy: {condition: any, delay: 1s}
+
+  generator_mumbai: &generator
     image: market-generator:${MARKET_TAG:-1.0}
     environment:
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://redis_mumbai:6379/0
       MARKET_CHANNEL: market.ticks
       TICK_INTERVAL_SECONDS: "0.25"
     networks: [data_net]
     deploy:
       replicas: 1
-      restart_policy: {condition: any, delay: 2s}
+      placement: {constraints: [node.labels.region == mumbai]}
+      restart_policy: {condition: any, delay: 1s}
     logging: *bounded-logging
+
+  generator_hyderabad:
+    <<: *generator
+    environment:
+      REDIS_URL: redis://redis_hyderabad:6379/0
+      MARKET_CHANNEL: market.ticks
+      TICK_INTERVAL_SECONDS: "0.25"
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == hyderabad]}
+      restart_policy: {condition: any, delay: 1s}
+
+  # Order journals: small Redis servers that write every order to disk (fsync) BEFORE answering.
+  # An order is confirmed once 2 of the 3 have it: these two, plus one on micro-lb-2 (run outside
+  # Swarm, because that VM is drained: scripts/journal-micro.sh). No leader, no vote: one dead VM
+  # does not pause trading. noeviction: a full journal refuses new orders, it never drops old ones.
+  journal_mumbai: &journal
+    image: redis:7.4-alpine
+    entrypoint: ["sh", "-c", "umask 077; printf 'requirepass %s\\n' \"$$(cat /run/secrets/journal_password)\" > /tmp/auth.conf && chown redis /tmp/auth.conf && exec docker-entrypoint.sh redis-server /tmp/auth.conf --appendonly yes --appendfsync always --save '' --maxmemory 128mb --maxmemory-policy noeviction"]
+    secrets: [journal_password]
+    volumes: [journal_mumbai_data:/data]
+    networks: [data_net]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$(cat /run/secrets/journal_password)\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == mumbai]}
+      resources: {limits: {memory: 256M}}
+      restart_policy: {condition: any, delay: 1s}
+    logging: *bounded-logging
+
+  journal_hyderabad:
+    <<: *journal
+    volumes: [journal_hyderabad_data:/data]
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == hyderabad]}
+      resources: {limits: {memory: 256M}}
+      restart_policy: {condition: any, delay: 1s}
 
   api:
     image: market-api:${MARKET_TAG:-1.0}
     environment:
       INSTANCE_NAME: "api-{{.Task.Slot}}"
       REGION: "{{.Node.Hostname}}"
-      REDIS_URL: redis://redis:6379/0
+      # Both VMs' price feeds: each tick number is forwarded once, from whichever arrives first.
+      REDIS_URLS: redis://redis_mumbai:6379/0,redis://redis_hyderabad:6379/0
       MARKET_CHANNEL: market.ticks
+      # The 3 order journals (2 of 3 must save an order). The third is on micro-lb-2, at its NetBird
+      # address: the deploy scripts fill in JOURNAL_MICRO_ADDR (host:port) from scripts/.env.
+      JOURNAL_URLS: redis://journal_mumbai:6379/0,redis://journal_hyderabad:6379/0,redis://${JOURNAL_MICRO_ADDR:?JOURNAL_MICRO_ADDR is not set}/0
+      # Both Postgres servers; the API uses whichever accepts writes (the primary).
+      PG_HOSTS: pg_hyderabad,pg_mumbai
+      # Optional: the per-VM entrances for the page (empty in the cloud: the page works them out).
+      FEED_HOSTS: "${FEED_HOSTS:-}"
+    secrets: [pg_password, journal_password]
     networks: [frontend_net, data_net]
     # Liveness only (/whoami does not touch Redis). If this used /health, every API
-    # would be killed by Swarm while Redis is being moved to the other VM.
-    # Redis-aware checks are HAProxy's job (it checks /health).
+    # would be killed by Swarm while both price feeds are down.
+    # Price-aware checks are HAProxy's job (it checks /health: ticks in the last 3 s).
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/whoami', timeout=2).read()"]
       interval: 5s
@@ -73,7 +148,7 @@ services:
       placement:
         # Exactly 2 per VM (1 LB + 2 APIs per VM). "spread" alone gave 3+1 in practice.
         # If a VM dies, its 2 API tasks stay "pending" and the survivor's 2 APIs carry
-        # the traffic; Redis and the generator DO move to the survivor.
+        # the traffic; nothing else needs to move (each VM has its own feed and journal).
         max_replicas_per_node: 2
         preferences:
           - spread: node.labels.region
@@ -104,9 +179,11 @@ services:
   # Cloudflare Tunnel: one public HTTPS name (market.<your-domain>) for both VMs.
   # Each VM runs one connector. Both connect OUT to Cloudflare (no inbound port, no 80/443),
   # under the same tunnel, so Cloudflare sends visitors to whichever connector is alive.
-  # Each connector forwards to its own VM's HAProxy (localhost:18080), which still spreads
-  # users across all 4 APIs. The route "market.<your-domain> -> http://localhost:18080" is set in
-  # the Cloudflare dashboard, not here.
+  # Each connector forwards to its own VM's HAProxy (localhost:18080), which uses its own VM's
+  # APIs first and the other VM's as backup. The route "market.<your-domain> -> http://localhost:18080"
+  # is set in the Cloudflare dashboard, not here.
+  # Cloudflare can only see the connector, not HAProxy behind it, so the guard (below) pauses the
+  # connector whenever this VM's HAProxy can't serve. Then Cloudflare treats this VM as gone.
   tunnel:
     image: cloudflare/cloudflared:2026.10.7
     # --token-file: the token is read from a Swarm secret (encrypted in Swarm, mounted in memory),
@@ -122,6 +199,116 @@ services:
       mode: global            # one connector per active VM; the drained micro VM gets none
       restart_policy: {condition: any, delay: 5s}
     logging: *bounded-logging
+
+  # Per-VM tunnels: one Cloudflare Tunnel per VM, each with ONE connector pinned to its own VM.
+  #   market-feed-mumbai    -> market-a.<your-domain> -> Mumbai's HAProxy only
+  #   market-feed-hyderabad -> market-b.<your-domain> -> Hyderabad's HAProxy only
+  # A hostname belongs to a tunnel, and Cloudflare may use any connector of that tunnel. So the
+  # shared tunnel above can't guarantee "this connection goes to Mumbai". These two can: the
+  # browser keeps one live connection to EACH VM, and when one VM dies the other connection is
+  # already flowing. The routes (-> http://localhost:18080) are set in the Cloudflare dashboard.
+  # If its VM is down, the task just waits (no other VM may run it): that name is meant to go dark.
+  # Named vmtunnel_* (not tunnel_*) so filters on "market_tunnel" (guard, control panel) don't match them.
+  vmtunnel_mumbai: &vmtunnel
+    image: cloudflare/cloudflared:2026.10.7
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20291",
+              "run", "--token-file", "/run/secrets/cf_tunnel_token_mumbai"]
+    secrets: [cf_tunnel_token_mumbai]
+    networks: [hostnet]
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == mumbai]}
+      restart_policy: {condition: any, delay: 2s}
+    logging: *bounded-logging
+
+  vmtunnel_hyderabad:
+    <<: *vmtunnel
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20291",
+              "run", "--token-file", "/run/secrets/cf_tunnel_token_hyderabad"]
+    secrets: [cf_tunnel_token_hyderabad]
+    deploy:
+      replicas: 1
+      placement: {constraints: [node.labels.region == hyderabad]}
+      restart_policy: {condition: any, delay: 2s}
+
+  # Guard (swarm/guard.sh), one per active VM:
+  #   1. pauses this VM's tunnel connector while this VM's HAProxy can't serve (/lb-health),
+  #      so Cloudflare sends users to the other VM; resumes it when HAProxy is healthy again.
+  #   2. Postgres failover and fencing (a cut-off primary goes read-only). Redis and the generator are
+  #      NOT fenced any more: both VMs' generators print identical prices, so two can run at once.
+  guard:
+    image: docker:29.1.3-cli
+    entrypoint: ["sh", "/guard.sh"]
+    environment:
+      NODE_NAME: "{{.Node.Hostname}}"
+    configs:
+      - source: guard_sh
+        target: /guard.sh
+    volumes:
+      # The guard drives Docker on its own VM (pause/unpause the connector, stop Redis/generator).
+      # The socket is root-level access, so the script is short and only touches market_* containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # Host network: localhost:18080 is this VM's HAProxy, and the other VMs' HAProxy is reachable over NetBird.
+    networks: [hostnet]
+    deploy:
+      mode: global            # one per active node; the drained micro VM gets none
+      restart_policy: {condition: any, delay: 2s}
+    logging: *bounded-logging
+
+  # Postgres for the trades: one service per VM, each pinned to its VM because its data lives on
+  # that VM's disk (a volume). The primary streams every change to the standby. Which one is the
+  # primary: the node label pg-primary=yes, moved by the guard on failover (swarm/guard.sh).
+  # Each start decides primary/standby for itself (swarm/pg-start.sh).
+  pg_hyderabad: &postgres
+    image: postgres:16.15-alpine
+    entrypoint: ["sh", "/pg-start.sh"]
+    environment: &pg_env
+      PG_NAME: pg_hyderabad
+      PG_PEER: pg_mumbai
+      PG_INIT_PRIMARY: "1"            # the very first start creates the database here
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets: [pg_password, pg_repl_password]
+    configs:
+      - {source: pg_start_sh, target: /pg-start.sh}
+      - {source: pg_init_sh, target: /docker-entrypoint-initdb.d/10-market.sh}
+    volumes: [pg_hyderabad_data:/var/lib/postgresql/data]
+    # Internal network only: no port on the VM, nothing reachable from the internet.
+    networks: [data_net]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 60s               # a standby may first copy the primary's data
+    stop_grace_period: 30s            # time to finish writing cleanly
+    deploy: &pg_deploy
+      replicas: 1
+      # dnsrr: the name resolves to the container itself, and to nothing while it is down, so
+      # the APIs and the guard fail fast instead of waiting on a virtual IP with no one behind it.
+      endpoint_mode: dnsrr
+      placement: {constraints: [node.labels.region == hyderabad]}
+      resources: {limits: {memory: 512M}}
+      restart_policy: {condition: any, delay: 5s}
+    logging: *bounded-logging
+
+  pg_mumbai:
+    <<: *postgres
+    environment:
+      <<: *pg_env
+      PG_NAME: pg_mumbai
+      PG_PEER: pg_hyderabad
+      PG_INIT_PRIMARY: "0"            # starts by copying from pg_hyderabad
+    volumes: [pg_mumbai_data:/var/lib/postgresql/data]
+    deploy:
+      <<: *pg_deploy
+      placement: {constraints: [node.labels.region == mumbai]}
+
+volumes:
+  pg_hyderabad_data:
+  pg_mumbai_data:
+  journal_mumbai_data:
+  journal_hyderabad_data:
 
 networks:
   hostnet:
@@ -139,12 +326,46 @@ networks:
 configs:
   haproxy_cfg:
     # Swarm configs are immutable: when you edit the file, bump this name (v2, v3...).
-    name: market_haproxy_v1
+    # v2: local-first routing + leastconn, detailed /lb-health, real visitor IP + rate limit, /metrics.
+    name: market_haproxy_v2
     file: ./haproxy-swarm.cfg
+  guard_sh:
+    # v2: + Postgres failover and fencing. v3: promote after 5 s instead of 30 s.
+    # v4: promote as soon as Swarm confirms the primary is gone (~0.5 s), in its own fast loop.
+    # v5: + promote when Swarm marks the primary's VM Down even if the link still looks alive (a crash);
+    #      a primary goes asynchronous when Swarm marks the standby's VM Down (same reason).
+    # v6: no more Redis/generator fencing (each VM has its own, printing identical prices).
+    name: market_guard_v6
+    file: ./guard.sh
+  pg_start_sh:
+    name: market_pg_start_v1
+    file: ./pg-start.sh
+  pg_init_sh:
+    name: market_pg_init_v1
+    file: ./pg-init.sh
 
 secrets:
+  # Created once by scripts/pg-setup.sh (random, never shown or stored in a file).
+  pg_password:
+    external: true
+    name: pg_password
+  pg_repl_password:
+    external: true
+    name: pg_repl_password
   cf_tunnel_token:
     # Created once, outside this file, by scripts/demo/set-tunnel-token.ps1.
     # Secrets are immutable too: to rotate, create cf_tunnel_token_v2 and change this name.
     external: true
     name: cf_tunnel_token
+  # Password of the 3 order journals. Created once by scripts/journal-micro.sh (random, never shown),
+  # which also gives the same password to the journal on micro-lb-2.
+  journal_password:
+    external: true
+    name: journal_password
+  # Per-VM tunnels, created by: set-tunnel-token.ps1 -Tunnel mumbai / -Tunnel hyderabad
+  cf_tunnel_token_mumbai:
+    external: true
+    name: cf_tunnel_token_mumbai
+  cf_tunnel_token_hyderabad:
+    external: true
+    name: cf_tunnel_token_hyderabad

@@ -25,14 +25,15 @@ You need a domain whose DNS is managed by Cloudflare. Use one dedicated to this 
         cloudflared (Mumbai VM)          cloudflared (Hyderabad VM)        Swarm service market_tunnel, mode: global
                        │ localhost:18080          │ localhost:18080
                        ▼                         ▼
-              HAProxy (Mumbai)              HAProxy (Hyderabad)            unchanged
-                       ╲______ all 4 APIs ______╱                          unchanged
+              HAProxy (Mumbai)              HAProxy (Hyderabad)
+               own 2 APIs first ╲.. backup ..╱ own 2 APIs first
 ```
 
 - **One tunnel, two connectors.** Both containers use the same tunnel token. Cloudflare treats them as replicas and sends each visitor to an available one. If a VM dies, its connector's links drop and Cloudflare uses the other VM's.
-- **Each connector talks only to its own VM's HAProxy** (`localhost:18080`, via the host network). HAProxy still spreads users across all 4 APIs on both VMs, as before.
+- **Each connector talks only to its own VM's HAProxy** (`localhost:18080`, via the host network). That HAProxy uses its own VM's 2 APIs first and the other VM's as backup.
+- **The guard closes the gate when the shop closes.** Cloudflare sees only the connector, not HAProxy. The guard on each VM ([swarm/guard.sh](../swarm/guard.sh)) pauses the connector while that VM's HAProxy can't serve, so Cloudflare treats the VM as gone. Measured 2026-11-21: freezing Mumbai's HAProxy cost 3 failed requests in about 10 s, then Hyderabad served everyone.
 - **WebSockets work through the tunnel.** The dashboard already uses `wss://` on HTTPS pages (`api/static/index.html`), so the app needs no change.
-- **The old addresses keep working** (`http://<VM IP>:18080`) as a fallback and for the demo.
+- **The tunnel is the only way in.** Port 18080 is closed to the internet on both VMs ([scripts/origin-lock.sh](../scripts/origin-lock.sh)), so nobody can bypass Cloudflare.
 
 ## Setup steps
 
@@ -97,10 +98,38 @@ Then open **https://market.<your-domain>** in a browser. The padlock shows a Clo
 ## Things to know
 
 - **Not touched:** Mumbai's nginx and ports 80/443, and Hyderabad's existing voice-agent quick tunnel (a separate cloudflared process). The new connector uses metrics port 20290 so it can't clash with it.
-- **Cloudflare doesn't check the app's health.** It knows only whether a connector is connected. A connected VM whose HAProxy has no healthy API would return 503. Because each HAProxy uses all 4 APIs on both VMs, that happens only when every API is down.
-- **Open dashboards on a dying VM** lose their WebSocket and reconnect within about 2 s (existing retry code), landing on the surviving connector.
-- **Client IPs:** HAProxy now sees `127.0.0.1` for tunnel traffic. The visitor's real IP is in the `CF-Connecting-IP` and `X-Forwarded-For` headers.
-- **Port 18080 can be closed later** in the Oracle security lists if all users move to the HTTPS name. The tunnel doesn't need it, because it connects from inside the VM.
+- **Cloudflare doesn't check the app's health.** It knows only whether a connector is connected. The guard fills that gap: when the VM's HAProxy stops answering or reports `no-backends`, it pauses the connector. It never pauses the last one: if no other VM can serve either, the connector stays up.
+- **Open dashboards on a dying VM** don't depend on this tunnel for prices any more (since v1.6): they keep a live connection to each VM through the per-VM names below, so the other connection is already flowing.
+- **Client IPs:** behind the tunnel, every request reaches HAProxy from the same local address. HAProxy takes the visitor's real IP from `CF-Connecting-IP`, logs it (in `{...}`), passes it on as `X-Real-IP`, and limits each visitor to 300 requests per 10 s.
+
+## Per-VM names: market-a and market-b (since 2026-11-28)
+
+The shared tunnel above keeps the **page** reachable, but Cloudflare can take several seconds to stop
+using a dead VM's connector. To make a whole-VM crash invisible, the page also keeps **one live
+connection to each VM**, and that needs a name that can only ever reach one VM.
+
+**A hostname belongs to a tunnel, not to a connector.** A second route on `market-feed` would also go to
+either VM. So there are two more tunnels, each with exactly one connector, pinned to its VM:
+
+| Tunnel | Connector (Swarm service) | Runs on | Route |
+|---|---|---|---|
+| `market-feed` (unchanged) | `market_tunnel` (global) | both VMs | `market.<your-domain>` → `http://localhost:18080` |
+| `market-feed-mumbai` | `market_vmtunnel_mumbai` | Mumbai only | `market-a.<your-domain>` → `http://localhost:18080` |
+| `market-feed-hyderabad` | `market_vmtunnel_hyderabad` | Hyderabad only | `market-b.<your-domain>` → `http://localhost:18080` |
+
+- **`localhost` is "this VM".** Each connector uses the host network, so `localhost:18080` is the HAProxy
+  of the VM it runs on. One route therefore reaches Mumbai for market-a and Hyderabad for market-b.
+- **The page works the names out itself:** `market.<domain>` → `market-<a|b>.<domain>`. Use one-level names:
+  Cloudflare's free certificate covers `*.<domain>` only, so `a.market.<domain>` would need a paid certificate.
+- **If the domain has a wildcard record** (`*.<domain>` → a website), the two tunnel records override it for
+  those two names only.
+- **Named `vmtunnel_*`, not `tunnel_*`,** so the guard's and the control panel's `market_tunnel` filters
+  don't match them. The guard does not pause them: if a VM's HAProxy can't serve, the page simply uses the
+  other connection.
+- **Setup:** create each tunnel in the dashboard with its route, then store each token at a hidden prompt:
+  `set-tunnel-token.ps1 -Tunnel mumbai` and `-Tunnel hyderabad` (secrets `cf_tunnel_token_mumbai` and
+  `cf_tunnel_token_hyderabad`), then `scripts/deploy.sh`. Never paste a token anywhere else; if one was
+  exposed, refresh it in the dashboard first.
 
 ## Rotate the token or roll back
 

@@ -5,8 +5,8 @@
 # Usage (from Git Bash on Windows, or WSL):   scripts/release.sh 1.1
 # Needs scripts/.env (copy scripts/env.example).
 #
-# What users notice: APIs are replaced one at a time (3 keep serving); the generator restarts,
-# so prices pause for a few seconds and restart from their starting values.
+# What users notice: APIs are replaced one at a time (3 keep serving). The generators restart one
+# VM at a time; the page listens to both VMs, so prices keep flowing (they are computed from the clock).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=/dev/null
@@ -16,6 +16,8 @@ SSH=${SSH_BIN:-ssh}
 
 mumbai()    { "$SSH" -o ConnectTimeout=10 -i "$MUMBAI_KEY" "$MUMBAI_HOST" "$@"; }
 hyderabad() { "$SSH" -o ConnectTimeout=10 -i "$HYDERABAD_KEY" "$HYDERABAD_HOST" "$@"; }
+# shellcheck source=/dev/null
+source scripts/lib-stack.sh
 
 # Fingerprint of an image's layers. Not the image ID: Hyderabad's Docker uses the containerd
 # image store, which computes IDs differently, so IDs differ even for identical images.
@@ -44,8 +46,20 @@ A=$(mumbai "$FP"); B=$(hyderabad "$FP")
 echo "     Mumbai:    $(echo $A)"; echo "     Hyderabad: $(echo $B)"
 [ "$A" = "$B" ] || { echo "Images differ, not deploying." >&2; exit 1; }
 
+echo "4b   Pulling the public images the stack pins (deploy uses --resolve-image never)"
+PUBLIC=$(grep -E '^\s*image: [a-z0-9./-]+:[0-9][^$]*$' swarm/stack.yaml | awk '{print $2}' | sort -u | tr '\n' ' ')
+for vm in mumbai hyderabad; do
+  $vm "for i in $PUBLIC; do sudo docker image inspect \$i >/dev/null 2>&1 || sudo docker pull -q \$i >/dev/null; done" \
+    || { echo "Pulling public images failed on $vm." >&2; exit 1; }
+done
+
+echo "4c   The 3rd order journal (micro-lb-2) and its password"
+JOURNAL_MICRO_ADDR=$(journal_micro_addr) || exit 1
+echo "     JOURNAL_MICRO_ADDR=$JOURNAL_MICRO_ADDR"
+
 echo "5/5  Rolling the stack to version $TAG"
-mumbai "cd ~/market-ha/swarm && sudo MARKET_TAG=$TAG docker stack deploy -c stack.yaml --resolve-image never market"
+mumbai "cd ~/market-ha/swarm && sudo MARKET_TAG=$TAG JOURNAL_MICRO_ADDR=$JOURNAL_MICRO_ADDR docker stack deploy -c stack.yaml --resolve-image never market"
+retire_old_services
 sleep 20
 mumbai "sudo docker service ls --format '{{.Name}}  {{.Replicas}}  {{.Image}}'"
 echo

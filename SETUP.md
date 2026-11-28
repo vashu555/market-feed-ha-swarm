@@ -7,8 +7,10 @@ Swarm traffic runs only over NetBird's private `100.93.x.x` addresses.
 
 ## 1. Oracle Cloud firewall (security lists)
 
-Open **only TCP 18080 from 0.0.0.0/0** on both VMs' security lists. That's the dashboard.
-Don't open 2377, 7946, 4789 (Swarm) or 18404 (HAProxy stats): those travel over NetBird or an SSH tunnel.
+Open **no lab port** to the internet. Users come in through the Cloudflare Tunnel (step 6), which connects outwards.
+Don't open 18080 (HAProxy), 18404 (HAProxy stats), 2377, 7946 or 4789 (Swarm): those travel over NetBird, localhost or an SSH tunnel.
+After the first deploy, run `sudo bash scripts/origin-lock.sh install` on each VM as well: Docker-published ports
+skip the VM's own firewall, and this closes 18080/18404 on the public network card even if a cloud rule is opened by mistake.
 
 ## 2. Docker on every machine
 
@@ -102,7 +104,8 @@ bash scripts/release.sh 1.0             # build on Mumbai, copy to Hyderabad, de
 bash scripts/status.sh
 ```
 
-Then open `http://<either VM IP>:18080`.
+Then check it from a VM: `curl http://127.0.0.1:18080/lb-health` should say `ok local=2 backup=2`.
+Users open it once the tunnel is set up (next step): `https://market.<your-domain>`.
 
 ## 10. One HTTPS address (Cloudflare Tunnel)
 
