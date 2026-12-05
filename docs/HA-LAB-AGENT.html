@@ -1,0 +1,586 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HA Lab Agent Implementation Guide</title><style>
+:root{--ink:#182c45;--muted:#53647a;--line:#dbe3ed;--accent:#2859a4}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;color:var(--ink);background:#f2f5fa;font:16px/1.65 "Segoe UI",Arial,sans-serif}
+header{background:#142c49;color:white;padding:35px max(30px,calc((100vw - 1440px)/2));border-bottom:5px solid #79c9af}
+header p{margin:0;max-width:850px}header .eyebrow{font-size:12px;letter-spacing:2px;color:#a7c6e9;font-weight:700;margin-bottom:8px}header .title{font-size:30px;font-weight:700;line-height:1.25;margin-bottom:10px}
+.layout{max-width:1480px;margin:auto;display:grid;grid-template-columns:255px minmax(0,1fr);gap:28px;padding:30px}
+nav{position:sticky;top:20px;align-self:start;font-size:13px}nav strong{display:block;text-transform:uppercase;letter-spacing:1px;font-size:11px;margin:0 0 10px}nav a{display:block;padding:7px 10px;color:var(--muted);text-decoration:none;border-left:2px solid #d6dfeb}nav a:hover{background:#e3ecf8;color:var(--accent)}
+main{background:white;padding:36px 42px;border:1px solid var(--line);border-radius:14px;min-width:0}h1{font-size:34px;line-height:1.2;margin-top:0}h2{font-size:25px;line-height:1.3;margin-top:54px;padding-top:20px;border-top:2px solid #e2eaf3;scroll-margin-top:20px}h3{font-size:19px;margin-top:30px}p{margin:14px 0}a{color:var(--accent)}code{font-family:Consolas,monospace;font-size:.87em;background:#eef2f7;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}pre{overflow:auto;background:#eef2f7;padding:16px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.5;margin:23px 0;table-layout:fixed}th{background:#eaf0f8;color:#233f63;text-align:left}th,td{padding:11px 12px;border:1px solid #dce4ee;vertical-align:top;overflow-wrap:anywhere}tbody tr:nth-child(even){background:#fafbfd}th:first-child{width:25%}li{margin:8px 0}figure{margin:25px 0;background:#fff;border:1px solid #dbe3ed;border-radius:12px;padding:14px;break-inside:avoid}svg{width:100%;height:auto;display:block;font-family:"Segoe UI",Arial,sans-serif}figcaption{font-size:12px;text-align:center;color:var(--muted);padding-top:8px}.legend{display:flex;flex-wrap:wrap;gap:15px;font-size:12px;margin:16px 0}.dot{width:10px;height:10px;display:inline-block;border-radius:50%;margin-right:5px}.print{border:1px solid #86a4c8;background:transparent;color:white;border-radius:6px;padding:7px 12px;margin-top:18px;cursor:pointer}
+@media(max-width:900px){.layout{display:block;padding:14px}nav{position:static;margin-bottom:20px}main{padding:22px 18px}h1{font-size:28px}table{font-size:12px}th,td{padding:7px}figure{padding:5px}}
+@media print{@page{size:A4;margin:14mm}body{background:white;font-size:10pt;line-height:1.45}header{padding:10px 0;color:#142c49;background:white}header .eyebrow{color:#53647a}header .title{font-size:22pt}.layout{display:block;padding:0}nav,.print{display:none}main{padding:0;border:0}h1{font-size:22pt}h2{font-size:17pt;break-after:avoid;margin-top:25px}h3{break-after:avoid}table{font-size:8.5pt}th,td{padding:6px}tr{break-inside:avoid}figure{padding:6px}svg{max-height:170mm}a{color:inherit;text-decoration:none}}
+</style></head><body>
+<header><div class="eyebrow">HA MARKET LAB · IMPLEMENTATION DOCUMENTATION</div><div class="title">How the lab agent works</div><p>Follow the information from your cloud servers to your PC, through the AI tools and into Groq. See what is stored, what is transmitted and how approval works.</p><button class="print" onclick="window.print()">Print or save as PDF</button></header>
+<div class="layout"><nav aria-label="Contents"><strong>In this guide</strong><a href="#1-the-implemented-features-at-a-glance">1 The implemented features at a glance</a><a href="#2-where-each-part-runs">2 Where each part runs</a><a href="#3-what-happens-when-you-ask-a-question">3 What happens when you ask a question</a><a href="#4-what-is-sent-to-groq">4 What is sent to Groq</a><a href="#5-what-is-saved-on-your-pc">5 What is saved on your PC</a><a href="#6-the-watcher-and-automatic-explanations">6 The watcher and automatic explanations</a><a href="#7-tools-the-model-can-actually-use">7 Tools the model can actually use</a><a href="#8-how-a-suggested-recovery-is-executed">8 How a suggested recovery is executed</a><a href="#9-history-and-incident-memory">9 History and incident memory</a><a href="#10-limits-and-runtime-behaviour">10 Limits and runtime behaviour</a><a href="#11-current-limitations-that-affect-interpretation">11 Current limitations that affect interpretation</a><a href="#12-testing-and-source-map">12 Testing and source map</a></nav><main><div class="legend"><span><i class="dot" style="background:#2352a0"></i>Local processing</span><span><i class="dot" style="background:#167650"></i>Cloud / checks</span><span><i class="dot" style="background:#7546a8"></i>Model</span><span><i class="dot" style="background:#985a13"></i>You / browser</span><span><i class="dot" style="background:#40516b"></i>Stored records</span></div><h1 id="ha-lab-agent-implementation-guide">HA Lab Agent Implementation Guide</h1>
+<p><strong>Implementation snapshot: 1 December 2026 · Local control panel: http://127.0.0.1:8766/</strong></p>
+<p>This guide explains the AI features currently implemented in the HA market lab: what they do, how a question becomes an answer, where information is saved, and what crosses from your PC to a model provider. The visual HTML companion renders all diagrams offline and can be printed to PDF.</p>
+<p><strong>Your PC runs the panel, tools, monitoring rules and ADK. Groq supplies the AI responses. The cloud VMs run the market lab.</strong> The current provider setting is <code>groq</code>, meaning Groq's API, rather than a configured xAI Grok endpoint. ADK means Agent Development Kit.</p>
+<p>The installed versions checked for this snapshot are ADK 0.3.1 and Deep Agents 0.7.32. The panel reports the agent environment ready and the watcher running. These are observations at documentation time, not continuous status indicators in this guide.</p>
+<h2 id="1-the-implemented-features-at-a-glance">1 The implemented features at a glance</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" role="img" aria-label="Capability mind map"><title>Capability mind map</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><path d="M345,235.0 L300,75.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M345,235.0 L300,235.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M345,235.0 L300,395.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,235.0 L660,75.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,235.0 L660,235.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,235.0 L660,395.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M480.0,280 L480.0,387.5 L480.0,387.5 L480.0,495" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><rect x="345" y="190" width="270" height="90" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="480.0" y="219" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">HA lab assistant</text><text x="480.0" y="241" text-anchor="middle" fill="#334155" font-size="13">Implemented capabilities</text><rect x="20" y="25" width="280" height="100" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="160.0" y="54" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">Ask the lab</text><text x="160.0" y="76" text-anchor="middle" fill="#334155" font-size="13">Health, logs and database</text><text x="160.0" y="95" text-anchor="middle" fill="#334155" font-size="13">questions</text><rect x="20" y="185" width="280" height="100" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="160.0" y="214" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">Watcher</text><text x="160.0" y="236" text-anchor="middle" fill="#334155" font-size="13">Fixed rules, confirmed alerts</text><text x="160.0" y="255" text-anchor="middle" fill="#334155" font-size="13">and recovery detection</text><rect x="20" y="345" width="280" height="100" rx="12" fill="#f2eaff" stroke="#7546a8" stroke-opacity=".25"/><text x="160.0" y="374" text-anchor="middle" fill="#7546a8" font-size="16" font-weight="700">Load test analyst</text><text x="160.0" y="396" text-anchor="middle" fill="#334155" font-size="13">Read saved reports</text><text x="160.0" y="415" text-anchor="middle" fill="#334155" font-size="13">and explain results</text><rect x="660" y="25" width="280" height="100" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="800.0" y="54" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">Recovery suggestions</text><text x="800.0" y="76" text-anchor="middle" fill="#334155" font-size="13">A limited proposal list</text><text x="800.0" y="95" text-anchor="middle" fill="#334155" font-size="13">with human approval</text><rect x="660" y="185" width="280" height="100" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="800.0" y="214" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Local history</text><text x="800.0" y="236" text-anchor="middle" fill="#334155" font-size="13">Events, incidents and</text><text x="800.0" y="255" text-anchor="middle" fill="#334155" font-size="13">ADK execution records</text><rect x="660" y="345" width="280" height="100" rx="12" fill="#e4f5ee" stroke="#167650" stroke-opacity=".25"/><text x="800.0" y="374" text-anchor="middle" fill="#167650" font-size="16" font-weight="700">Quality checks</text><text x="800.0" y="396" text-anchor="middle" fill="#334155" font-size="13">Offline tests and six</text><text x="800.0" y="415" text-anchor="middle" fill="#334155" font-size="13">model evaluation cases</text><rect x="345" y="495" width="270" height="100" rx="12" fill="#e4f5ee" stroke="#167650" stroke-opacity=".25"/><text x="480.0" y="524" text-anchor="middle" fill="#167650" font-size="16" font-weight="700">All three VM resources</text><text x="480.0" y="546" text-anchor="middle" fill="#334155" font-size="13">CPU, RAM, disk, swap</text><text x="480.0" y="565" text-anchor="middle" fill="#334155" font-size="13">Load, uptime and inodes</text></svg><figcaption>Capability mind map</figcaption></figure>
+
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Implemented purpose</th>
+<th>Uses a model?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lab doctor</td>
+<td>Explains current state, investigates recent incidents, reads deeper logs and proposes recovery steps</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Load test analyst</td>
+<td>Reads existing result files and explains verdicts, latency, failed orders, gaps and testing limitations</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Watcher</td>
+<td>Checks fixed rules, confirms problems and recoveries, and writes alerts</td>
+<td>Basic detection: no. Critical explanations and incident summaries: optionally yes</td>
+</tr>
+<tr>
+<td>VM resource monitoring</td>
+<td>Reads host CPU, RAM, swap, local filesystem usage, inodes, load and uptime on Mumbai, Hyderabad and micro; displays fresh/stale readings and checks capacity</td>
+<td>Collection, display and warning rules: no. Chat explanations: yes</td>
+</tr>
+<tr>
+<td>Desktop VM alerts</td>
+<td>Native Windows notification when any VM becomes unavailable, and another after confirmed recovery; enabled by default with an on/off control and test button</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Panel chat</td>
+<td>Sends questions, includes recent conversation, displays answers and suggestion buttons</td>
+<td>Through the lab doctor or analyst</td>
+</tr>
+<tr>
+<td>Incident memory</td>
+<td>Saves short notes after all critical alerts in a tracked incident recover; makes notes available to later investigations</td>
+<td>Model-written when available; code-generated fallback</td>
+</tr>
+<tr>
+<td>Recovery buttons</td>
+<td>Execute existing panel actions after a person approves</td>
+<td>Execution is panel code, not model code</td>
+</tr>
+<tr>
+<td>Tests and evaluations</td>
+<td>Exercise rules, tools, restrictions and sample answers</td>
+<td>Offline tests use scripted responses; evaluations use the configured model</td>
+</tr>
+</tbody>
+</table>
+<h3 id="resources-monitored-on-all-three-vms">Resources monitored on all three VMs</h3>
+<p><strong>Mumbai VM → Hyderabad VM → micro VM: each has its own readings.</strong> These are measurements of the whole machine, including applications outside this lab. The micro VM is monitored even though it is drained of Swarm tasks.</p>
+<table>
+<thead>
+<tr>
+<th>Reading</th>
+<th>What it means</th>
+<th>Where it appears</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU usage and logical CPU count</td>
+<td>Busy CPU time as a percentage across all logical CPUs, averaged over the collection pass; the sample duration is shown</td>
+<td>Each VM card and <code>vm_resources</code></td>
+</tr>
+<tr>
+<td>Memory (RAM)</td>
+<td>Used, total and available memory; used = total minus Linux <code>MemAvailable</code>, which accounts for reclaimable memory</td>
+<td>Each VM card and agent status</td>
+</tr>
+<tr>
+<td>Storage</td>
+<td>Used percentage, used/total space and available space for local mounted filesystems, including <code>/</code> and mounted data volumes</td>
+<td>Each VM card and agent status</td>
+</tr>
+<tr>
+<td>Filesystem inodes</td>
+<td>Percentage of file entries used; a filesystem can run out of these before its bytes fill up</td>
+<td>Storage details and capacity warnings</td>
+</tr>
+<tr>
+<td>Swap</td>
+<td>Used/total swap and percentage; machines with no swap explicitly say “Not configured”</td>
+<td>Each VM card and agent status</td>
+</tr>
+<tr>
+<td>Load and uptime</td>
+<td>Load averages over 1, 5 and 15 minutes, plus time since the VM booted; load is not CPU percentage</td>
+<td>Each VM card and agent status</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Data flow:</strong> Linux <code>/proc</code> + local <code>df</code> readings → existing SSH collector → panel memory → VM resource cards / local watcher → selected agent evidence → Groq → answer and local ADK records.</p>
+<p>No additional monitoring agent or package is installed on the VMs. Collection uses the existing SSH stream and works independently of Docker health. Pseudo filesystems, container overlays, read-only snap images and network mounts are excluded from storage reporting. Values use GiB (1,024³ bytes), and disk available space can differ from total minus used because the filesystem reserves some blocks.</p>
+<p>The panel shows the observation time in IST. Readings older than 15 seconds, or from a disconnected collector, are labelled stale. Missing measurements remain unknown. CPU readings average only the reported collection interval; the watcher does not establish that CPU stayed high for the entire time between its checks.</p>
+<p>Try <strong>“Show CPU, memory and storage for all three VMs”</strong>, <strong>“How much disk space is available on micro?”</strong>, or <strong>“Which VM is using the most RAM?”</strong> The <code>vm_resources</code> tool reads the latest local snapshot without opening another SSH query. The normal AI response still depends on provider latency and limits.</p>
+<p>The agent is an operations assistant around the simulated market lab. Price delivery, journal confirmation and PostgreSQL failover continue through the lab's existing application and infrastructure code.</p>
+<h2 id="2-where-each-part-runs">2 Where each part runs</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 555" role="img" aria-label="Three locations: your PC, cloud machines and Groq"><title>Three locations: your PC, cloud machines and Groq</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><rect x="15" y="20" width="690" height="490" rx="18" fill="#fafbfd" stroke="#d5deea" stroke-dasharray="6 5"/><text x="33" y="47" fill="#64748b" font-size="13" font-weight="700">YOUR PC</text><rect x="830" y="20" width="310" height="210" rx="18" fill="#fafbfd" stroke="#d5deea" stroke-dasharray="6 5"/><text x="848" y="47" fill="#64748b" font-size="13" font-weight="700">CLOUD SERVERS</text><rect x="830" y="290" width="310" height="220" rx="18" fill="#fafbfd" stroke="#d5deea" stroke-dasharray="6 5"/><text x="848" y="317" fill="#64748b" font-size="13" font-weight="700">MODEL SERVICE</text><path d="M850,142.5 L680,142.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><text x="765.0" y="132.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">SSH observations</text><path d="M305,142.5 L405,142.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/><text x="355.0" y="132.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">Chat / reply</text><path d="M542.5,200 L542.5,277.5 L542.5,277.5 L542.5,355" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/><text x="542.5" y="269.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">Subprocess and local read APIs</text><path d="M680,410.0 L850,410.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/><text x="765.0" y="400.0" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">HTTPS context / response</text><path d="M405,410.0 L305,410.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/><text x="355.0" y="400.0" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">Save / read</text><rect x="850" y="85" width="275" height="115" rx="12" fill="#e4f5ee" stroke="#167650" stroke-opacity=".25"/><text x="987.5" y="114" text-anchor="middle" fill="#167650" font-size="16" font-weight="700">Cloud VMs</text><text x="987.5" y="136" text-anchor="middle" fill="#334155" font-size="13">Mumbai + Hyderabad + micro</text><text x="987.5" y="155" text-anchor="middle" fill="#334155" font-size="13">Services + host resources</text><rect x="405" y="85" width="275" height="115" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="542.5" y="114" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">Panel on your PC</text><text x="542.5" y="136" text-anchor="middle" fill="#334155" font-size="13">SSH collector and local APIs</text><text x="542.5" y="155" text-anchor="middle" fill="#334155" font-size="13">panel.py</text><rect x="35" y="85" width="270" height="115" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="170.0" y="114" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">Browser on your PC</text><text x="170.0" y="136" text-anchor="middle" fill="#334155" font-size="13">Question, recent chat</text><text x="170.0" y="155" text-anchor="middle" fill="#334155" font-size="13">and approval buttons</text><rect x="405" y="355" width="275" height="110" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="542.5" y="384" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">Agent on your PC</text><text x="542.5" y="406" text-anchor="middle" fill="#334155" font-size="13">ask.py + ADK + labtools</text><text x="542.5" y="425" text-anchor="middle" fill="#334155" font-size="13">Local tools and model calls</text><rect x="850" y="355" width="275" height="110" rx="12" fill="#f2eaff" stroke="#7546a8" stroke-opacity=".25"/><text x="987.5" y="384" text-anchor="middle" fill="#7546a8" font-size="16" font-weight="700">Groq API</text><text x="987.5" y="406" text-anchor="middle" fill="#334155" font-size="13">Receives selected context</text><text x="987.5" y="425" text-anchor="middle" fill="#334155" font-size="13">Returns text or tool requests</text><rect x="35" y="355" width="270" height="110" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="170.0" y="384" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Local storage</text><text x="170.0" y="406" text-anchor="middle" fill="#334155" font-size="13">Events, alerts, incident notes</text><text x="170.0" y="425" text-anchor="middle" fill="#334155" font-size="13">Run history and checkpoints</text></svg><figcaption>Three locations: your PC, cloud machines and Groq</figcaption></figure>
+
+<p>The panel keeps SSH connections to the three machines and runs a fixed collection script. That script reads container and Swarm state, HAProxy health, tunnel links, feed information, database state, recent events and host CPU/memory/storage resources on all three VMs. Collection repeats after each frame with a one-second sleep; slow queries can lengthen the interval. The browser polls panel state every second.</p>
+<p>The agent reaches the panel over local HTTP. Deeper queries use fixed panel endpoints which execute selected SSH commands. Groq receives the resulting text when included in a model request; Groq does not open the SSH connection or directly run a command on your VM.</p>
+<p>On panel connection/reconnection, the panel also copies its state and crash helper scripts into <code>/var/tmp</code> on the machines. This is existing panel setup behaviour, separate from an agent choosing a tool.</p>
+<h2 id="3-what-happens-when-you-ask-a-question">3 What happens when you ask a question</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" role="img" aria-label="A question becomes an answer through a local tool loop"><title>A question becomes an answer through a local tool loop</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><path d="M220.0,98 L220.0,121.5 L220.0,121.5 L220.0,145" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M220.0,223 L220.0,246.5 L220.0,246.5 L220.0,270" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M390,315.0 L540,315.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M710.0,360 L710.0,397.5 L710.0,397.5 L710.0,435" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><text x="710.0" y="389.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">If more evidence is needed</text><path d="M880,480.0 L925,480.0 L925,315.0 L880,315.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><text x="870" y="397.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">Result</text><path d="M540,315.0 L390,480.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><text x="465.0" y="387.5" text-anchor="middle" fill="#475569" font-size="12" stroke="white" stroke-width="5" paint-order="stroke">Final response</text><rect x="50" y="20" width="340" height="78" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="220.0" y="49" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">1 · Ask a question</text><text x="220.0" y="71" text-anchor="middle" fill="#334155" font-size="13">Browser includes recent conversation</text><rect x="50" y="145" width="340" height="78" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="220.0" y="174" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">2 · Panel launches ask.py</text><text x="220.0" y="196" text-anchor="middle" fill="#334155" font-size="13">Token check and concurrency limit</text><rect x="50" y="270" width="340" height="90" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="220.0" y="299" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">3 · Gather facts locally</text><text x="220.0" y="321" text-anchor="middle" fill="#334155" font-size="13">Health; relevant timeline or sudo logs</text><rect x="540" y="270" width="340" height="90" rx="12" fill="#f2eaff" stroke="#7546a8" stroke-opacity=".25"/><text x="710.0" y="299" text-anchor="middle" fill="#7546a8" font-size="16" font-weight="700">4 · Send context to Groq</text><text x="710.0" y="321" text-anchor="middle" fill="#334155" font-size="13">Instructions + question + evidence</text><rect x="540" y="435" width="340" height="90" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="710.0" y="464" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">5 · Execute a requested tool</text><text x="710.0" y="486" text-anchor="middle" fill="#334155" font-size="13">ADK checks it; local code reads data</text><rect x="50" y="435" width="340" height="90" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="220.0" y="464" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">6 · Display final answer</text><text x="220.0" y="486" text-anchor="middle" fill="#334155" font-size="13">Save local run records and chat</text></svg><figcaption>A question becomes an answer through a local tool loop</figcaption></figure>
+
+<ol>
+<li>You choose the lab doctor or tick the load-test analyst option. Quick question buttons cover current health, the last hour, the database and the latest load test.</li>
+<li>The browser sends the question plus up to three successful previous question/answer pairs from the same agent mode. The panel limits the new question to 2,000 characters and each prior question/answer to 500/1,500 characters.</li>
+<li><code>/api/chat</code> checks the panel token and accepts at most two concurrent panel questions. It starts <code>agents/ask.py</code> in the agents' own Python environment. The panel waits up to 240 seconds for the subprocess.</li>
+<li>The script reads configuration, selects a provider/model, loads the relevant TOML instructions and creates an ADK agent with explicitly offered tools.</li>
+<li>For lab-doctor requests, code gathers <code>lab_health</code> before the model starts. History-related wording also gathers a computed timeline. Questions about who started, stopped or changed something also gather filtered sudo logs from Mumbai and Hyderabad. This preparation is keyword-based; it is not a full language parser.</li>
+<li>The model receives the job instructions, question, included history, gathered facts and tool definitions. It may request a named tool with arguments. ADK executes that tool locally and returns its output on a subsequent model call.</li>
+<li>The final answer and proposal metadata return through the panel to the browser. The UI shows a waiting timer while the request runs; it does not currently stream each investigation step.</li>
+</ol>
+<p>Each question creates a new ADK run/thread. Follow-ups work through explicitly included recent conversation, not automatic reuse of the entire previous ADK thread. The incident notebook is separate memory that the model can request through a tool.</p>
+<h2 id="4-what-is-sent-to-groq">4 What is sent to Groq</h2>
+<p><strong>Groq is the currently selected destination.</strong> The gateway base URL in code is <code>https://api.groq.com/openai/v1</code>. The OpenAI-compatible client format and an internal <code>openai:</code> model prefix do not mean these Groq requests are sent to OpenAI.</p>
+<table>
+<thead>
+<tr>
+<th>Data</th>
+<th>Sent to the model provider?</th>
+<th>How it is selected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Your new question</td>
+<td>Yes</td>
+<td>Submitted through chat or the command-line helper</td>
+</tr>
+<tr>
+<td>Recent conversation</td>
+<td>Yes, when included</td>
+<td>Up to three successful prior turns of the same mode, with character limits</td>
+</tr>
+<tr>
+<td>Agent instructions</td>
+<td>Yes</td>
+<td>Relevant TOML prompt describes architecture, tools and answer rules</td>
+</tr>
+<tr>
+<td>Tool names, descriptions and argument schemas</td>
+<td>Yes</td>
+<td>The agent's offered tool list</td>
+</tr>
+<tr>
+<td>Current health and selected status</td>
+<td>Yes, when gathered or requested</td>
+<td>Local checks and status tools</td>
+</tr>
+<tr>
+<td>VM resource measurements</td>
+<td>Yes, when selected by a status/resource tool or included in health warnings</td>
+<td>CPU, RAM, swap, storage, inode usage, load, uptime and observation times; collection itself does not call Groq</td>
+</tr>
+<tr>
+<td>Incident times, durations and event text</td>
+<td>Yes, when gathered or requested</td>
+<td>Timeline built from local panel events and watcher logs</td>
+</tr>
+<tr>
+<td>Service and sudo log excerpts</td>
+<td>Yes, when gathered or requested</td>
+<td>Fixed queries, bounded output and pattern masking</td>
+</tr>
+<tr>
+<td>Database observations</td>
+<td>Yes, when requested</td>
+<td>Roles, trade counts, most recent trade time, hourly count and replication information</td>
+</tr>
+<tr>
+<td>Load-test results</td>
+<td>Yes, for requested runs</td>
+<td><code>summary.json</code> and <code>report.md</code>, up to 15,000 characters each before masking</td>
+</tr>
+<tr>
+<td>Prior incident notes</td>
+<td>Yes, when requested</td>
+<td>Date-filtered notebook text, capped at 8,000 characters</td>
+</tr>
+<tr>
+<td>Tool outputs during the investigation</td>
+<td>Yes</td>
+<td>Returned as evidence for subsequent model calls</td>
+</tr>
+<tr>
+<td>Model API key</td>
+<td>Sent to its API service as authentication</td>
+<td>Used in the request authorization header; not deliberately inserted into the prompt</td>
+</tr>
+<tr>
+<td>SSH private keys and the full configuration files</td>
+<td>Not deliberately uploaded by these tools</td>
+<td>The panel uses SSH keys; scripts read configuration locally</td>
+</tr>
+<tr>
+<td>Entire repository or complete trade database</td>
+<td>No automatic upload implemented</td>
+<td>Only selected prompt text and tool results are supplied</td>
+</tr>
+</tbody>
+</table>
+<p>Model calls also occur without a chat message when the watcher requests a critical-alert explanation or an incident summary. Running <code>evals.py</code> sends synthetic cases to the configured provider. Fixed monitoring checks alone do not require model inference.</p>
+<p>The code also supports OpenRouter and direct Anthropic/OpenAI configurations. The current model setting is blank, so Groq selection uses its available-model list and the code's preference order. The response's model label and run records identify the model actually selected for a request. No fixed model name is asserted by this guide.</p>
+<p><code>LAB_AGENT_FREE_ONLY=1</code> is present in the inspected configuration, but the zero-price filtering and fallback list are implemented for <strong>OpenRouter</strong>. That flag does not establish a Groq spending limit. The current agent TOML files do not specify a dollar budget.</p>
+<h3 id="masking-and-the-limits-of-masking">Masking and the limits of masking</h3>
+<p><code>labtools.mask()</code> replaces IPv4-shaped strings, certain secret assignments, and long token-like strings on several diagnostic paths. ADK additionally redacts recognised secret patterns and selected environment-secret values from tool results, telemetry and traces.</p>
+<p>Masking is not applied uniformly to every outgoing input. In particular, the raw user question and included chat history do not pass through <code>labtools.mask()</code>. Pre-gathered health text and <code>site_check()</code> also do not use that helper. Hostnames, service names, public domains, usernames in filtered logs and operational details can remain visible to the provider. The rules are not a guarantee that every secret or identifier is removed.</p>
+<p>The configuration files and local records are not encrypted by this application. Git-ignore rules keep many runtime files out of ordinary commits; they do not encrypt or delete them. Provider-side retention and training treatment depend on the provider/account settings and cannot be established from this repository.</p>
+<h2 id="5-what-is-saved-on-your-pc">5 What is saved on your PC</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" role="img" aria-label="Local storage mind map"><title>Local storage mind map</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><path d="M345,232.5 L305,72.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M345,232.5 L305,232.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M345,232.5 L305,392.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,232.5 L655,72.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,232.5 L655,232.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M615,232.5 L655,392.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><rect x="345" y="185" width="270" height="95" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="480.0" y="214" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">Your PC</text><text x="480.0" y="236" text-anchor="middle" fill="#334155" font-size="13">Files and browser storage</text><rect x="20" y="25" width="285" height="95" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="162.5" y="54" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">Browser session</text><text x="162.5" y="76" text-anchor="middle" fill="#334155" font-size="13">Recent chat, answers</text><text x="162.5" y="95" text-anchor="middle" fill="#334155" font-size="13">and proposal buttons</text><rect x="20" y="185" width="285" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="162.5" y="214" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Operational records</text><text x="162.5" y="236" text-anchor="middle" fill="#334155" font-size="13">Panel events, watcher alerts</text><text x="162.5" y="255" text-anchor="middle" fill="#334155" font-size="13">and incident notebook</text><rect x="20" y="345" width="285" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="162.5" y="374" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">ADK execution history</text><text x="162.5" y="396" text-anchor="middle" fill="#334155" font-size="13">Run JSON, event logs, traces</text><text x="162.5" y="415" text-anchor="middle" fill="#334155" font-size="13">and SQLite checkpoints</text><rect x="655" y="25" width="285" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="797.5" y="54" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Configuration</text><text x="797.5" y="76" text-anchor="middle" fill="#334155" font-size="13">Provider settings and keys</text><text x="797.5" y="95" text-anchor="middle" fill="#334155" font-size="13">Panel settings and key paths</text><rect x="655" y="185" width="285" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="797.5" y="214" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Reports</text><text x="797.5" y="236" text-anchor="middle" fill="#334155" font-size="13">Load-test artifacts</text><text x="797.5" y="255" text-anchor="middle" fill="#334155" font-size="13">and evaluation outputs</text><rect x="655" y="345" width="285" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="797.5" y="374" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">Runtime bookkeeping</text><text x="797.5" y="396" text-anchor="middle" fill="#334155" font-size="13">Read token, heartbeat</text><text x="797.5" y="415" text-anchor="middle" fill="#334155" font-size="13">and thread ownership</text></svg><figcaption>Local storage mind map</figcaption></figure>
+
+<p>Paths below are relative to the lab repository root, except browser storage and external SSH keys.</p>
+<table>
+<thead>
+<tr>
+<th>Location</th>
+<th>What it contains</th>
+<th>Lifetime and use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Panel process memory: latest <code>frame.resources</code> for each VM</td>
+<td>Most recent resource readings and observation timestamp</td>
+<td>Replaced by the next collected frame; cleared when the panel process stops; no continuous resource-history database</td>
+</tr>
+<tr>
+<td>Browser <code>sessionStorage</code>, key <code>chat</code></td>
+<td>Last 30 chat entries saved by the UI, including answer, model label and proposals</td>
+<td>Browser-tab session storage; survives normal reloads. New chat clears this UI history</td>
+</tr>
+<tr>
+<td><code>scripts/demo/web/panel-log.json</code></td>
+<td>Last 200 panel action and selected guard-event records, with times, output and result</td>
+<td>Saved after changes on a three-second loop; loaded after a restart</td>
+</tr>
+<tr>
+<td><code>agents/alerts.log</code></td>
+<td>ALERT, RECOVERED, EXPLAIN and NOTED entries</td>
+<td>Appended locally; panel shows up to 40 recent parsed entries from the last 400 lines</td>
+</tr>
+<tr>
+<td><code>agents/incidents.md</code></td>
+<td>Incident notes with observed start/end, impact, cause, recovery and follow-up where available</td>
+<td>Created/appended when an incident finishes; queried by <code>past_incidents</code></td>
+</tr>
+<tr>
+<td><code>agents/.state/desktop-notifications.json</code></td>
+<td>Desktop notification on/off preference</td>
+<td>Saved by the panel; missing file defaults to enabled</td>
+</tr>
+<tr>
+<td><code>agents/.state/desktop-outages.json</code></td>
+<td>IDs of VMs with an already-notified outage</td>
+<td>Prevents repeat outage notifications after a watcher restart</td>
+</tr>
+<tr>
+<td><code>agents/.state/desktop-delivery.log</code></td>
+<td>Notification submission/failure records</td>
+<td>Local delivery diagnostics; submission does not prove a banner was visible</td>
+</tr>
+<tr>
+<td><code>agents/.state/watch.heartbeat</code></td>
+<td>Watcher activity timestamp</td>
+<td>Updated during monitoring; panel uses its file age to infer watcher liveness</td>
+</tr>
+<tr>
+<td><code>agents/.state/panel-read-token</code></td>
+<td>Current panel port and separate token for diagnostic GET endpoints</td>
+<td>Rewritten at panel start; read by deeper diagnostic tools</td>
+</tr>
+<tr>
+<td><code>agents/.state/lab-doctor/runs/</code></td>
+<td>Run JSON records, <code>.events.jsonl</code> event logs and <code>.trace.json</code> traces</td>
+<td>Per-question and background AI execution history</td>
+</tr>
+<tr>
+<td><code>agents/.state/loadtest-analyst/runs/</code></td>
+<td>Corresponding analyst records</td>
+<td>Per-analysis history</td>
+</tr>
+<tr>
+<td>Each agent state folder's <code>checkpoints.sqlite</code></td>
+<td>Saved graph execution state, including messages/tool context</td>
+<td>ADK checkpoint storage; not just numeric metrics</td>
+</tr>
+<tr>
+<td>Each agent state folder's <code>threads.json</code></td>
+<td>Thread ownership map</td>
+<td>ADK bookkeeping</td>
+</tr>
+<tr>
+<td><code>agents/.state/evals/</code></td>
+<td>Evaluation scores, questions, answers, timings and proposed actions</td>
+<td>Written when model evaluations are run</td>
+</tr>
+<tr>
+<td><code>loadtest/results/&lt;run&gt;/</code></td>
+<td>Existing test reports, summaries and other test artifacts</td>
+<td>Read by the analyst; generated by the load-test system</td>
+</tr>
+<tr>
+<td><code>agents/.env</code></td>
+<td>Model credentials and agent settings</td>
+<td>Loaded into local process environment; secret values are not reproduced here</td>
+</tr>
+<tr>
+<td><code>scripts/.env</code> and referenced SSH key files</td>
+<td>Connection settings and paths to server credentials</td>
+<td>Used by the panel; private keys may be stored outside this repository</td>
+</tr>
+<tr>
+<td><code>agents/.venv/</code></td>
+<td>Python packages and installed ADK code; setup may retain extracted ADK source</td>
+<td>Local executable dependencies</td>
+</tr>
+</tbody>
+</table>
+<p><strong>ADK stores content as well as metadata.</strong> Run records save the submitted input, which may include recent history and gathered facts, plus final output and execution status. Checkpoints preserve execution messages. Event logs and traces use redaction, but that does not mean every saved file is a fully sanitised copy. Default telemetry omitting full prompts is not equivalent to having no local prompt history.</p>
+<p>Current machine snapshots and watcher debounce counters primarily live in process memory. The watcher does not continuously archive every complete snapshot or every CPU/memory/disk sample. Capacity alerts and recoveries are appended to <code>agents/alerts.log</code>. Measurements included in agent questions, tool results or answers may also remain in the ADK records and browser chat described above. There are no historical resource charts or per-process/container resource measurements in this implementation. The panel's action token is generated in memory and embedded in the served page; it is distinct from the diagnostic read token file.</p>
+<p>“New chat” does not erase ADK records, alerts, incident notes or panel events. No general automatic retention/cleanup policy is implemented for the accumulated ADK history, alerts or incident notebook. Some files are created only when the corresponding feature runs.</p>
+<p>The market's actual order journals and PostgreSQL databases live on the cloud machines. The local agent stores diagnostic observations and execution records; it does not create a complete local replica of those databases.</p>
+<h2 id="6-the-watcher-and-automatic-explanations">6 The watcher and automatic explanations</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" role="img" aria-label="Watcher flow: fixed checks first, model assistance when triggered"><title>Watcher flow: fixed checks first, model assistance when triggered</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><path d="M220.0,100 L220.0,127.5 L220.0,127.5 L220.0,155" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M220.0,245 L220.0,275.0 L220.0,275.0 L220.0,305" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M400,350.0 L540,350.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M220.0,395 L220.0,445.0 L220.0,445.0 L220.0,495" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M400,540.0 L540,540.0" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><rect x="40" y="20" width="360" height="80" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="220.0" y="49" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">1 · Collect and check</text><text x="220.0" y="71" text-anchor="middle" fill="#334155" font-size="13">Services + CPU, RAM and storage</text><text x="220.0" y="90" text-anchor="middle" fill="#334155" font-size="13">Every 30 seconds by default</text><rect x="40" y="155" width="360" height="90" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="220.0" y="184" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">2 · Confirm a problem</text><text x="220.0" y="206" text-anchor="middle" fill="#334155" font-size="13">Present on two consecutive checks</text><rect x="40" y="305" width="360" height="90" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="220.0" y="334" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">3 · Save ALERT</text><text x="220.0" y="356" text-anchor="middle" fill="#334155" font-size="13">Append to local alerts.log</text><rect x="540" y="305" width="360" height="90" rx="12" fill="#f2eaff" stroke="#7546a8" stroke-opacity=".25"/><text x="720.0" y="334" text-anchor="middle" fill="#7546a8" font-size="16" font-weight="700">Optional AI explanation</text><text x="720.0" y="356" text-anchor="middle" fill="#334155" font-size="13">New critical alerts; five-minute throttle</text><rect x="40" y="495" width="360" height="90" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="220.0" y="524" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">4 · Confirm recovery</text><text x="220.0" y="546" text-anchor="middle" fill="#334155" font-size="13">Absent on two consecutive checks</text><rect x="540" y="495" width="360" height="90" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="720.0" y="524" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">5 · Save incident note</text><text x="720.0" y="546" text-anchor="middle" fill="#334155" font-size="13">After all critical alerts clear</text><text x="720.0" y="565" text-anchor="middle" fill="#334155" font-size="13">AI summary or code fallback</text></svg><figcaption>Watcher flow: fixed checks first, model assistance when triggered</figcaption></figure>
+
+<p>The watcher checks HAProxy availability, local API counts, tunnel status, old feed ticks, Docker/Swarm state, service replica counts, PostgreSQL roles/read-only/synchronous/receiver state, trade-count differences and the micro VM's journal container. It warns when a machine view is missing or older than 15 seconds.</p>
+<p>For <strong>all three VMs</strong>, it also warns when CPU, RAM, any reported local filesystem or its inode usage is <strong>85% or higher</strong>. These are capacity warnings, not proof of a user outage, and do not trigger a critical-alert AI explanation on their own. Swap, load and uptime are informational. Resource warnings use the same two-check confirmation/recovery rules. An unavailable or stale resource reading keeps capacity unconfirmed rather than declaring recovery; a missing collector is also reported through the normal link warning. Older collectors without resource fields remain compatible and show resources as unavailable until updated.</p>
+<p>A condition must appear twice consecutively before an alert, and disappear twice consecutively before recovery. At the default interval, detection commonly takes roughly 30–60 seconds plus collection time. Those are observed detection times, not exact outage boundaries.</p>
+<p>For new critical alerts, a configured model can produce a brief explanation, throttled to at most one explanation start per five minutes within that watcher process. When the last active critical alert clears, an asynchronous task writes an incident note. It asks the model for five lines; if a model is unavailable or fails, code writes alerts and computed timeline information instead. That note-generation path is separate from the critical-explanation throttle.</p>
+<p>The panel starts a watcher if a fresh heartbeat is absent, checks again every 60 seconds, and treats a heartbeat under 90 seconds old as alive. A panel-launched watcher checks its parent PID and ends when that panel process goes away. Standalone <code>watch.cmd</code> also exists.</p>
+<p>If <code>ALERT_WEBHOOK_URL</code> is configured, <code>record()</code> posts recorded events to that address, including explanation/note events as they are recorded. This is an additional external destination beyond the model provider. The inspected configuration file has no webhook URL set. Process environment settings can override file values.</p>
+<h3 id="windows-desktop-notifications">Windows desktop notifications</h3>
+<p><strong>VM observation → two consecutive failed checks → Windows desktop notice → two confirmed healthy checks → recovery notice.</strong> All three VMs are covered: Mumbai, Hyderabad and micro. This path runs locally and does not call Groq.</p>
+<p>The watcher reads the panel's local snapshot and combines fresh SSH observations with Swarm node status. A missing/stale connection is described as <strong>unreachable</strong>, because a network failure does not prove a VM is powered off. Simulated crashes are labelled as tests. One ongoing outage produces one notice per VM; the saved outage identities prevent repetition when the watcher restarts. An unreadable panel or unknown cluster status cannot establish recovery.</p>
+<p>At the default 30-second polling interval, two observations normally take about 30–60 seconds to confirm, plus collection and delivery time. The panel's <strong>Watcher alerts</strong> area has a <strong>Desktop alerts</strong> checkbox and <strong>Test notification</strong> button. Both use a panel-token-protected local endpoint. The test is clearly labelled and does not stop any VM or create a fake incident.</p>
+<p>The helper uses Windows' notification-area API through a hidden PowerShell process, with no extra package installation. Notification text is passed as JSON data, not executable shell text. The browser tab can be closed, but the PC must remain awake and the local panel and watcher must keep running. Windows notification settings can suppress banners. This is local desktop monitoring, not an always-on remote alert service.</p>
+<h2 id="7-tools-the-model-can-actually-use">7 Tools the model can actually use</h2>
+<table>
+<thead>
+<tr>
+<th>Offered tool</th>
+<th>What runs locally</th>
+<th>Information returned</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lab_health</code></td>
+<td>Fixed checks on panel state</td>
+<td>Problem list, or an all-checks-pass message</td>
+</tr>
+<tr>
+<td><code>lab_status</code></td>
+<td>Formats the current machine snapshots</td>
+<td>Roles, services, containers, feed, database and host-resource observations</td>
+</tr>
+<tr>
+<td><code>vm_resources</code></td>
+<td>Reads current panel snapshots for <code>all</code>, <code>mumbai</code>, <code>hyderabad</code> or <code>micro</code></td>
+<td>CPU, RAM, swap, local storage/inodes, load, uptime, observation time and freshness; no extra remote command</td>
+</tr>
+<tr>
+<td><code>lab_timeline</code></td>
+<td>Combines panel events and watcher alerts; pairs descriptions in code</td>
+<td>Events and computed durations; requested window capped at seven days</td>
+</tr>
+<tr>
+<td><code>service_logs</code></td>
+<td>Read-token GET to panel; fixed SSH log query</td>
+<td>Up to 150 recent lines for an allow-listed market service</td>
+</tr>
+<tr>
+<td><code>sudo_log</code></td>
+<td>Read-token GET; fixed query with lab-related/noise filters</td>
+<td>Up to 80 matching command records; recognised timestamps converted to IST</td>
+</tr>
+<tr>
+<td><code>db_check</code></td>
+<td>Fixed database queries through the panel</td>
+<td>Roles, counts, latest trade time and replication state</td>
+</tr>
+<tr>
+<td><code>past_incidents</code></td>
+<td>Reads the local notebook</td>
+<td>Matching recent incident notes</td>
+</tr>
+<tr>
+<td><code>site_check</code></td>
+<td>Requests each configured public address's <code>/health</code></td>
+<td>Status code and elapsed time</td>
+</tr>
+<tr>
+<td><code>propose_action</code></td>
+<td>Checks action allow-list and current conditions</td>
+<td>A proposal for a person to approve; no server mutation</td>
+</tr>
+<tr>
+<td><code>list_results</code></td>
+<td>Lists saved result folders</td>
+<td>Up to 30 folder names</td>
+</tr>
+<tr>
+<td><code>read_result</code></td>
+<td>Reads named/latest result files</td>
+<td>Capped summary and Markdown report text</td>
+</tr>
+</tbody>
+</table>
+<p>The first ten tools belong to lab-doctor; the final two belong to loadtest-analyst. <code>lab_events</code> and <code>lab_alerts</code> are implemented and registered in Python but are absent from the current lab-doctor <code>surface.offered</code> list, so they are not directly offered to that model. Their underlying sources are used through the timeline and preparation code.</p>
+<p>There is no MCP server involved in this integration. These are ordinary Python tools and local HTTP endpoints. No model-controlled generic shell, arbitrary SQL, file-editing or sub-agent tool is offered by these two specifications.</p>
+<h2 id="8-how-a-suggested-recovery-is-executed">8 How a suggested recovery is executed</h2>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 485" role="img" aria-label="Recovery flow: a suggestion becomes an action only through your approval"><title>Recovery flow: a suggestion becomes an action only through your approval</title><defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse"><path d="M0,0 L8,4 L0,8" fill="#64748b"/></marker></defs><path d="M300,77.5 L340,77.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M620,77.5 L660,77.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M800.0,125 L800.0,200.0 L800.0,200.0 L800.0,275" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M660,322.5 L620,322.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><path d="M340,322.5 L300,322.5" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/><rect x="20" y="30" width="280" height="95" rx="12" fill="#f2eaff" stroke="#7546a8" stroke-opacity=".25"/><text x="160.0" y="59" text-anchor="middle" fill="#7546a8" font-size="16" font-weight="700">1 · Agent suggests</text><text x="160.0" y="81" text-anchor="middle" fill="#334155" font-size="13">Allow-listed recovery</text><text x="160.0" y="100" text-anchor="middle" fill="#334155" font-size="13">checked against current state</text><rect x="340" y="30" width="280" height="95" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="480.0" y="59" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">2 · Panel shows proposal</text><text x="480.0" y="81" text-anchor="middle" fill="#334155" font-size="13">Yes / No buttons</text><text x="480.0" y="100" text-anchor="middle" fill="#334155" font-size="13">Ten-minute browser expiry</text><rect x="660" y="30" width="280" height="95" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="800.0" y="59" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">3 · You approve</text><text x="800.0" y="81" text-anchor="middle" fill="#334155" font-size="13">Click Yes</text><text x="800.0" y="100" text-anchor="middle" fill="#334155" font-size="13">and confirm the action</text><rect x="660" y="275" width="280" height="95" rx="12" fill="#eaf2ff" stroke="#2352a0" stroke-opacity=".25"/><text x="800.0" y="304" text-anchor="middle" fill="#2352a0" font-size="16" font-weight="700">4 · Panel runs action</text><text x="800.0" y="326" text-anchor="middle" fill="#334155" font-size="13">Token-protected POST</text><text x="800.0" y="345" text-anchor="middle" fill="#334155" font-size="13">Existing SSH action</text><rect x="340" y="275" width="280" height="95" rx="12" fill="#edf0f5" stroke="#40516b" stroke-opacity=".25"/><text x="480.0" y="304" text-anchor="middle" fill="#40516b" font-size="16" font-weight="700">5 · Record result</text><text x="480.0" y="326" text-anchor="middle" fill="#334155" font-size="13">Background action output</text><text x="480.0" y="345" text-anchor="middle" fill="#334155" font-size="13">and status in panel log</text><rect x="20" y="275" width="280" height="95" rx="12" fill="#fff0d8" stroke="#985a13" stroke-opacity=".25"/><text x="160.0" y="304" text-anchor="middle" fill="#985a13" font-size="16" font-weight="700">6 · Inspect the result</text><text x="160.0" y="326" text-anchor="middle" fill="#334155" font-size="13">What happened</text><text x="160.0" y="345" text-anchor="middle" fill="#334155" font-size="13">and updated health displays</text></svg><figcaption>Recovery flow: a suggestion becomes an action only through your approval</figcaption></figure>
+
+<p>The seven allowed suggestions are: unfreeze HAProxy on either VM, restore either VM from a lab crash test, reactivate either drained VM, and start the micro voter. A proposal is generated through <code>propose_action</code>; if a model writes a recognised action in JSON-shaped answer text instead, a fallback passes it through that same proposal function.</p>
+<p>The panel filters proposals again. The browser displays Yes/No, disables old suggestions after ten minutes and asks for confirmation before POSTing to <code>/api/action</code>. Its separate panel token authorises that request. The AI agent's diagnostic token cannot authorise an action POST.</p>
+<p>The endpoint starts a background action and returns HTTP 202. The chat says “Started”; the action's result is recorded in “What happened.” This does not yet provide automatic post-action verification of every affected service.</p>
+<p>Current expiry is enforced by the browser. The backend receives an action ID, not a durable proposal/approval record, and does not universally repeat the agent's proposal precondition at execution time. Some individual actions have their own safeguards. The allow-list controls what the agent may suggest; the panel's manual controls contain additional actions.</p>
+<h2 id="9-history-and-incident-memory">9 History and incident memory</h2>
+<p>There are three distinct forms of memory:</p>
+<ol>
+<li><strong>Conversation:</strong> browser session history, with only the latest three relevant successful turns included in the next question.</li>
+<li><strong>Operational history:</strong> panel events and watcher alerts, used by the timeline function.</li>
+<li><strong>Incident notes:</strong> <code>incidents.md</code>, requested through <code>past_incidents</code> to recognise possible repeats.</li>
+</ol>
+<p><code>timeline_text()</code> calculates durations from matching event descriptions in Python. It can pair crash/restore, drain/reactivate, freeze/unfreeze, selected database transitions and alert/recovery descriptions. It returns the newest 120 events in its textual listing. A requested seven-day window cannot restore events already removed from the panel's 200-entry history.</p>
+<p>The current implementation can label an unmatched opening event as not ended yet. That is a log-pairing result, not proof the service is still down. A start before the selected time window, missing recovery event or failed action can affect the interpretation. “Yesterday” currently expands to a lookback from yesterday's midnight through now, rather than an exclusive previous-calendar-day filter.</p>
+<h2 id="10-limits-and-runtime-behaviour">10 Limits and runtime behaviour</h2>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Current implementation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lab doctor budget</td>
+<td>14 model steps and 240 active seconds per turn</td>
+</tr>
+<tr>
+<td>Analyst budget</td>
+<td>8 model steps and 180 active seconds per turn</td>
+</tr>
+<tr>
+<td>Panel subprocess timeout</td>
+<td>240 seconds per chat request</td>
+</tr>
+<tr>
+<td>Concurrent panel questions</td>
+<td>Two; watcher model tasks run through separate paths</td>
+</tr>
+<tr>
+<td>Gateway response cap</td>
+<td>Defaults to 2,000 output tokens per call; environment override supported</td>
+</tr>
+<tr>
+<td>Plan-first mode</td>
+<td>Explicitly disabled for these requests</td>
+</tr>
+<tr>
+<td>Permissions</td>
+<td>Doctor: <code>lab:read</code>, <code>lab:propose</code>; analyst: <code>results:read</code></td>
+</tr>
+<tr>
+<td>Tool exposure</td>
+<td>Explicit <code>surface.offered</code>; both specs deny <code>*:write</code> and <code>*:exec</code></td>
+</tr>
+<tr>
+<td>HTTP exposure</td>
+<td>Panel binds localhost and checks Host headers; action/chat POSTs require the panel token</td>
+</tr>
+<tr>
+<td>Deep diagnostic reads</td>
+<td><code>/api/logs</code>, <code>/api/sudolog</code>, <code>/api/dbcheck</code> require a separate read token</td>
+</tr>
+<tr>
+<td>Status reads</td>
+<td><code>/api/state</code> and <code>/api/agents</code> use Host checking without that read token</td>
+</tr>
+</tbody>
+</table>
+<p>The agent Python process can access the local files and credentials available to its operating-system account. Its offered-tool restrictions constrain model-requested calls; they are not a separate OS security boundary. “Read-only agent” describes its lab-facing capabilities, while the host deliberately writes logs, checkpoints, notes and local bookkeeping.</p>
+<h2 id="11-current-limitations-that-affect-interpretation">11 Current limitations that affect interpretation</h2>
+<ul>
+<li>The panel feed parser retains answering API, region and tick, but drops additional trading/journal details from <code>/whoami</code>. Running journal containers do not by themselves prove a fresh order can be confirmed.</li>
+<li><code>/health</code> measures price-feed freshness, not the whole trading system. PostgreSQL can be unavailable while journal-based order confirmation continues, provided sufficient journals and valid prices remain available.</li>
+<li>The fixed check function warns about stale frames but still uses those frames for other checks. Missing observations should not be treated as current proof.</li>
+<li>The no-problems branch reports an all-checks-pass message without a complete schema/completeness gate. An empty or incomplete state needs careful interpretation.</li>
+<li>Some database alert wording speaks of trades being on one VM during asynchronous replication; that refers to PostgreSQL replication and must not be mistaken for the number of journal copies.</li>
+<li>Sudo filtering identifies matching commands and OS account names. It does not reliably establish the identity or intent of an individual behind a shared account.</li>
+<li>Alerts survive as log text, but active-alert/debounce counters and the watcher's current incident state are not restored from a durable incident database.</li>
+<li>Automatic service-by-service recovery verification, full long-term snapshot history, streamed tool progress and server-side proposal expiry are not implemented here.</li>
+</ul>
+<h2 id="12-testing-and-source-map">12 Testing and source map</h2>
+<p><code>test_agents.py</code> includes offline checks for monitoring rules, tool access, masking examples, result selection, provider setup, timeline pairing, allowed proposals and incident-note fallback. <code>conftest.py</code> redirects live log/state paths to temporary locations and disables webhook posting during those tests.</p>
+<p><code>evals.py</code> defines six synthetic cases: a 30-second crash, paused database writes, healthy state, frozen HAProxy requiring a suggestion, a repeat incident, and a manually scaled service. It runs the configured model, checks required/forbidden answer patterns and expected proposals, and saves scores and answers locally. These evaluations can consume provider usage even though the infrastructure observations are synthetic. They are not a production-accuracy guarantee.</p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Role in this guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../scripts/demo/web/index.html">Panel interface</a></td>
+<td>Chat, session storage, recent history, suggestion approval, polling</td>
+</tr>
+<tr>
+<td><a href="../scripts/demo/web/panel.py">Panel backend</a></td>
+<td>Collection, event persistence, agent subprocesses, read endpoints and actions</td>
+</tr>
+<tr>
+<td><a href="../scripts/demo/web/mkt-state.sh">Collection script</a></td>
+<td>Machine observations read over SSH</td>
+</tr>
+<tr>
+<td><a href="../agents/ask.py">Agent launcher</a></td>
+<td>Provider selection, fact gathering, ADK execution and answer/proposal return</td>
+</tr>
+<tr>
+<td><a href="../agents/labtools.py">Tools and fixed checks</a></td>
+<td>Diagnostic tools, masking, timeline, notes, result reading and proposal checks</td>
+</tr>
+<tr>
+<td><a href="../agents/watch.py">Watcher</a></td>
+<td>Alert confirmation, explanations, incident notes, heartbeat and webhook</td>
+</tr>
+<tr>
+<td><a href="../agents/lab-doctor.toml">Lab doctor specification</a></td>
+<td>Instructions, offered tools, permissions and budgets</td>
+</tr>
+<tr>
+<td><a href="../agents/loadtest-analyst.toml">Analyst specification</a></td>
+<td>Result-analysis instructions, tools and budgets</td>
+</tr>
+<tr>
+<td><a href="../agents/test_agents.py">Offline tests</a> / <a href="../agents/conftest.py">test isolation</a></td>
+<td>Synthetic tests and separation from live records</td>
+</tr>
+<tr>
+<td><a href="../agents/evals.py">Model evaluations</a></td>
+<td>Six answer-evaluation cases and saved reports</td>
+</tr>
+<tr>
+<td><a href="../agents/setup.cmd">Agent setup</a></td>
+<td>Local Python environment and ADK installation</td>
+</tr>
+<tr>
+<td><a href="../api/app.py">Market API</a> / <a href="NO-GAP.md">current architecture</a></td>
+<td>Feed health, journal-based order confirmation and PostgreSQL ingestion</td>
+</tr>
+</tbody>
+</table>
+<p>Installed ADK modules under <code>agents/.venv/Lib/site-packages/adk/</code> supply run records (<code>context.py</code>), execution (<code>runner.py</code>), SQLite checkpoints (<code>compile.py</code>), tool enforcement/redaction (<code>middleware.py</code>) and events/traces (<code>telemetry.py</code>, <code>trace/</code>). This guide describes the inspected implementation; sample diagrams do not execute model requests or lab actions.</p></main></div></body></html>

@@ -8,8 +8,12 @@
 if [ "$1" = loop ]; then
   while :; do bash "$0" 2>/dev/null; echo "@@END"; sleep 1; done
 fi
+export LC_ALL=C
 t() { timeout 3 "$@" 2>/dev/null; }
 T=$'\t'
+# CPU is a delta across this collection pass, not a lifetime average. No extra SSH call or sleep.
+cpu_start=$(awk '/^cpu / {for(i=2;i<=9;i++) total+=$i; printf "%.0f %.0f\n", total, $5+$6}' /proc/stat)
+read -r uptime_start _ < /proc/uptime
 
 echo "me${T}$(hostname)${T}$(t docker node inspect self --format '{{index .Spec.Labels "region"}}')${T}$(date +%s)"
 # Docker itself, separately from the Swarm: "active" = in the Swarm; empty = Docker is not answering.
@@ -80,3 +84,28 @@ t docker events --since 3m --until "$(date +%s)" --filter type=container \
   --format "ev${T}{{.Time}}${T}{{.Action}}${T}{{.Actor.Attributes.name}}" | grep "${T}market_" | tail -6
 
 echo "peers${T}$(t netbird status | grep 'Peers count' | sed 's/Peers count: //')"
+
+# Host resources for ALL three machines, independent of Docker/Swarm health.
+# df skips pseudo/container/snap filesystems; include local mounted data volumes, not just /.
+# A failed read emits no measurement (the panel shows unknown, never a fabricated zero).
+LC_ALL=C timeout 3 df -l -k --output=fstype,size,used,avail,pcent,ipcent,target \
+  -x tmpfs -x devtmpfs -x overlay -x squashfs -x iso9660 -x efivarfs 2>/dev/null \
+  | awk 'BEGIN {OFS="\t"} NR>1 && $2 ~ /^[0-9]+$/ {
+      mount=substr($0,index($0,$7)); gsub(/%/,"",$5); gsub(/%/,"",$6);
+      print "resource_disk", $1, $2, $3, $4, $5, $6, mount
+    }'
+awk 'BEGIN {OFS="\t"}
+  /^MemTotal:/ {total=$2} /^MemAvailable:/ {avail=$2; have=1}
+  /^SwapTotal:/ {swap=$2} /^SwapFree:/ {free=$2}
+  END {if(total>0 && have) print "resource_mem",total,avail,swap,free}' /proc/meminfo
+read -r uptime_end _ < /proc/uptime
+read -r load1 load5 load15 _ < /proc/loadavg
+awk -v prev="$cpu_start" -v start="$uptime_start" -v end="$uptime_end" \
+    -v l1="$load1" -v l5="$load5" -v l15="$load15" '
+  BEGIN {OFS="\t"; split(prev,p," "); percent=""}
+  /^cpu / {for(i=2;i<=9;i++) total+=$i; idle=$5+$6;
+    delta=total-p[1]; busy=delta-(idle-p[2]);
+    if (delta>0 && busy>=0 && busy<=delta && end>start) percent=sprintf("%.1f",100*busy/delta)}
+  /^cpu[0-9]+ / {cores++}
+  END {print "resource_cpu",percent,end-start,cores,l1,l5,l15,end}' /proc/stat
+printf 'resource_at\t%s\n' "$(date +%s)"

@@ -41,6 +41,16 @@ main { padding: 20px 24px 32px; display: grid; gap: 20px; max-width: 1500px; mar
 .mhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
 .mname { font-size: 22px; font-weight: 600; }
 .machine.stale { opacity: .6; }
+.resources { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.resources > summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.resources > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
+.resources[open] > summary { margin-bottom: 10px; }
+.resource-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.resource-item { background: var(--soft); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.resource-item b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.resource-detail { color: var(--muted); overflow-wrap: anywhere; }
+.resource-disk { margin-top: 7px; overflow-wrap: anywhere; }
+
 .line { margin: 10px 0 0; }
 .notice { padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
 
@@ -77,17 +87,75 @@ h3 { font-size: 16px; margin: 18px 0 10px; color: var(--muted); font-weight: 600
 .log li.guard { border-color: var(--warn); }
 .log li.guard b { color: var(--warn); }
 .log .o { color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+
+/* AI chat + watcher alerts */
+.aigrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 1100px) { .aigrid { grid-template-columns: 1fr; } }
+.chathead { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.chathead h2 { margin: 0; }
+.msgs { height: 430px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--bg); }
+.msg { max-width: 88%; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; }
+.msg.q { margin-left: auto; background: var(--info-bg); color: var(--ink); border-bottom-right-radius: 4px; }
+.msg.a { background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg.a.err { border-color: var(--bad); }
+.msg .meta { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); white-space: normal; }
+.msg.wait { color: var(--muted); font-style: italic; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.chip { border: 1px solid var(--line); background: var(--soft); color: var(--ink); border-radius: 999px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 14px; }
+.chip:hover { border-color: var(--accent); }
+.ask { display: flex; gap: 10px; align-items: flex-end; }
+.ask textarea { flex: 1; min-height: 46px; max-height: 160px; resize: vertical; font: inherit; padding: 10px 12px; border-radius: 10px;
+                border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.ask button { border: 0; border-radius: 10px; padding: 11px 20px; background: var(--accent); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }
+.ask button:disabled { opacity: .5; cursor: progress; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px; font-size: 14px; color: var(--muted); }
+.linkbtn { border: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
+.prop { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); white-space: normal; }
+.yes { border: 0; border-radius: 8px; padding: 6px 14px; margin-top: 8px; background: var(--ok); color: var(--card); font: inherit; font-weight: 600; cursor: pointer; }
+.alerts { list-style: none; margin: 0; padding: 0; max-height: 470px; overflow: auto; }
+.alerts li { border-left: 4px solid var(--line); padding: 3px 0 5px 12px; margin-bottom: 10px; white-space: pre-wrap; word-break: break-word; }
+.alerts li.crit { border-color: var(--bad); } .alerts li.warn { border-color: var(--warn); }
+.alerts li.rec { border-color: var(--ok); } .alerts li.exp { border-color: var(--info); color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <h1>Market lab</h1>
+  <div class="links"><a href="/monitor"><b>Monitor</b>: logs, Swarm, push alerts</a></div>
   <div class="links" id="links"></div>
 </header>
 
 <main>
   <section class="card summary" id="summary" aria-live="polite"></section>
   <section class="machines" id="machines"></section>
+  <section class="aigrid">
+    <div class="card">
+      <div class="chathead">
+        <h2>Ask the lab</h2>
+        <span id="aiinfo" class="muted" style="font-size:14px"></span>
+      </div>
+      <div class="msgs" id="msgs" aria-live="polite"></div>
+      <div class="chips" id="chips"></div>
+      <form class="ask" id="askform">
+        <textarea id="q" rows="1" placeholder="Ask anything about the lab, e.g. did anything happen in the last hour?"></textarea>
+        <button id="send" type="submit">Ask</button>
+      </form>
+      <div class="opts">
+        <label><input type="checkbox" id="lt"> Ask the load-test analyst</label>
+        <button class="linkbtn" id="newchat" type="button">New chat</button>
+        <span>Read-only: the AI can look at the lab, never change it. Enter sends, Shift+Enter adds a line.</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chathead"><h2>Watcher alerts</h2><span id="wstate"></span></div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px">
+        <label title="Windows desktop notices for VM unavailability and recovery. The local panel must keep running."><input type="checkbox" id="desktop-enabled"> Desktop alerts</label>
+        <button class="linkbtn" type="button" id="desktop-test">Test notification</button>
+        <span class="muted" id="desktop-note" role="status"></span>
+      </div>
+      <ul class="alerts" id="alerts"><li class="muted" style="border:0">No alerts yet.</li></ul>
+    </div>
+  </section>
   <h2 style="margin:6px 0 -6px">Break something, then watch the cards above repair it</h2>
   <section class="machines">
     <div class="card"><h2>Mumbai VM</h2>
@@ -249,6 +317,35 @@ function pgLine(m) {
     : `<p class="line warn-t">Postgres: standby · not receiving changes right now · takes over as soon as Swarm confirms the primary is gone${n}</p>`;
 }
 
+// Preserve each disclosure while live polling replaces the VM cards.
+const resourceOpen = new Set();
+
+// Host measurements: every process on the VM, not just market containers.
+function resourceHTML(m) {
+  const r = m.frame && m.frame.resources;
+  const disclosure = `<details class="resources" data-vm="${esc(m.id)}"${resourceOpen.has(m.id) ? " open" : ""}><summary>VM resources</summary>`;
+  if (!r || !r.observed_at) return `${disclosure}<div class="resource-detail">Readings unavailable</div></details>`;
+  const age = Math.max(0, (state ? state.now : Date.now() / 1000) - r.observed_at);
+  const stale = m.link !== 'live' || m.age === null || m.age > 15 || age > 15;
+  const pct = n => Number.isFinite(n) ? `${n.toFixed(1)}%` : 'Unknown';
+  const bytes = n => Number.isFinite(n) ? (n / (1024 ** 3)).toFixed(2) + ' GiB' : 'Unknown';
+  const tone = n => !stale && Number.isFinite(n) && n >= 85 ? 'warn-t' : '';
+  const mem = r.memory || {}, swap = r.swap || {};
+  const item = (title, value, detail, n) => `<div class="resource-item">${title}<b class="${tone(n)}">${value}</b><span class="resource-detail">${detail}</span></div>`;
+  const disks = (r.disks || []).map(d => `<div class="resource-disk"><strong>${esc(d.mount)}</strong> · <span class="${tone(d.used_percent)}">${pct(d.used_percent)} used</span><br>
+    <span class="resource-detail">${bytes(d.used_bytes)} / ${bytes(d.total_bytes)} · ${bytes(d.available_bytes)} available · inodes ${pct(d.inode_percent)}</span></div>`).join('');
+  return `${disclosure}<div class="resource-detail">Whole machine · CPU, memory and storage</div>
+    <div class="resource-detail ${stale ? 'warn-t' : ''}">${stale ? 'STALE — last reading' : 'Measured'} ${esc(new Date(r.observed_at * 1000).toLocaleTimeString('en-IN', {timeZone:'Asia/Kolkata', hour12:false}))} IST · ${Math.floor(age)} s ago</div>
+    <div class="resource-grid">
+    ${item('CPU', pct(r.cpu_percent), `${r.cores || '?'} logical CPUs · ${Number.isFinite(r.cpu_sample_seconds) ? r.cpu_sample_seconds.toFixed(1) : '?'} s sample`, r.cpu_percent)}
+    ${item('Memory (RAM)', pct(mem.used_percent), `${bytes(mem.used_bytes)} / ${bytes(mem.total_bytes)} used`, mem.used_percent)}
+    ${item('Swap', swap.total_bytes === 0 ? 'Not configured' : pct(swap.used_percent), swap.total_bytes === 0 ? 'No swap space' : `${bytes(swap.used_bytes)} / ${bytes(swap.total_bytes)} used`, null)}
+    ${item('Uptime', Number.isFinite(r.uptime_seconds) ? (r.uptime_seconds / 86400).toFixed(1) + ' days' : 'Unknown', `Load 1 / 5 / 15 min: ${(r.load || []).map(n => n.toFixed(2)).join(' / ') || 'Unknown'}`, null)}
+    </div><b>Storage · local filesystems</b>${disks || '<div class="resource-detail">Storage readings unavailable</div>'}
+    <div class="resource-detail">Capacity warning at 85% CPU, RAM, disk or inodes. RAM uses Linux available memory.</div>
+    </details>`;
+}
+
 function renderMachine(m, cf) {
   const f = m.frame, stale = m.link !== "live" || m.age === null || m.age > 6;
   const node = cf && cf.nodes.find(n => n.host === m.node);
@@ -297,7 +394,7 @@ function renderMachine(m, cf) {
       ${last ? `<div class="line">${last}</div>` : ""}`;
   }
   return `<article class="card machine${stale ? " stale" : ""}">
-    <div class="mhead"><div class="mname">${esc(m.name)}</div>${status}</div>${body}</article>`;
+    <div class="mhead"><div class="mname">${esc(m.name)}</div>${status}</div>${body}${resourceHTML(m)}</article>`;
 }
 
 function renderLog(s) {
@@ -342,12 +439,154 @@ async function poll() {
   } catch { document.getElementById("summary").innerHTML = `<div class="notice">Lost the panel. Is the panel window still open?</div>`; return; }
   const cf = clusterFrame(state.machines);
   renderSummary(state.machines, cf);
+  const focusedResource = document.activeElement?.closest('details.resources')?.dataset.vm;
+  resourceOpen.clear();
+  document.querySelectorAll('details.resources[open]').forEach(el => resourceOpen.add(el.dataset.vm));
   document.getElementById("machines").innerHTML = state.machines.map(m => renderMachine(m, cf)).join("");
+  if (focusedResource) {
+    [...document.querySelectorAll('details.resources')].find(el => el.dataset.vm === focusedResource)
+      ?.querySelector('summary').focus({preventScroll: true});
+  }
   document.getElementById("links").innerHTML = state.urls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\//, ""))} ↗</a>`).join("");
   renderLog(state);
 }
 poll();
 setInterval(poll, 1000);
+
+// ---------- AI chat (agents/ask.py through the panel) and the watcher's alerts ----------
+const CHIPS = [
+  ["How is the lab?", "How is the lab right now?", false],
+  ["VM resources", "Show CPU, memory and storage for all three VMs", false],
+  ["Tunnel status", "Tunnel status", false],
+  ["Last hour", "Did anything happen in the last hour, and was anything lost?", false],
+  ["Database", "Explain the database state: which VM is primary, is the standby copying, are writes paused?", false],
+  ["Latest load test", "Analyse the latest load-test run.", true],
+];
+let chat = [];          // [{q, a, ok, model, lt}]
+try { chat = JSON.parse(sessionStorage.getItem("chat") || "[]"); } catch {}
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+function renderChat(waiting) {
+  const el = document.getElementById("msgs");
+  const intro = `<div class="msg a">Ask me about the lab: what is wrong, what happened, what users notice, what to do. I read the same live state as this page, the guards' log and the watcher's alerts.<span class="meta">Live status answers come from the panel. Deeper questions use the AI.</span></div>`;
+  el.innerHTML = intro + chat.map((c, i) => `<div class="msg q">${esc(c.q)}${c.lt ? '<span class="meta">to the load-test analyst</span>' : ""}</div>` +
+    (c.a == null ? "" : `<div class="msg a${c.ok ? "" : " err"}">${md(c.a)}${c.model ? `<span class="meta">${esc(c.model)}</span>` : ""}` +
+      (c.proposals || []).map((p, j) => `<div class="prop"><b>Suggested step:</b> ${esc(p.label)}${p.reason ? `<span class="meta">${esc(p.reason)}</span>` : ""}` +
+        (p.done || Date.now() - (c.at || 0) > 600000 ? `<span class="meta">${esc(p.done || "Expired: ask again for a current suggestion.")}</span>` : `<button class="yes" type="button" data-prop="${i}:${j}">Yes, do it</button> <button class="linkbtn" type="button" data-skip="${i}:${j}">No</button>`) + `</div>`).join("") +
+      `</div>`)).join("") +
+    (waiting ? `<div class="msg a wait" id="waitmsg">thinking… 0 s</div>` : "");
+  el.scrollTop = el.scrollHeight;
+  try { sessionStorage.setItem("chat", JSON.stringify(chat.slice(-30))); } catch {}
+}
+async function askAI(q, lt) {
+  q = q.trim();
+  if (!q || document.getElementById("send").disabled) return;
+  const history = chat.filter(c => c.a != null && c.ok && !!c.lt === lt).slice(-3).map(c => ({ q: c.q, a: c.a }));
+  chat.push({ q, a: null, lt });
+  document.getElementById("send").disabled = true;
+  document.getElementById("q").value = "";
+  renderChat(true);
+  const t0 = Date.now();
+  const tick = setInterval(() => { const w = document.getElementById("waitmsg"); if (w) w.textContent = `thinking… ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+  let res;
+  try {
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel-Token": TOKEN },
+                                         body: JSON.stringify({ q, history, loadtest: lt }) });
+    res = r.ok ? await r.json() : { ok: false, answer: `The panel refused the question (HTTP ${r.status}).` };
+  } catch { res = { ok: false, answer: "Lost the panel. Is the panel window still open?" }; }
+  clearInterval(tick);
+  const elapsed = (Date.now() - t0) / 1000;
+  Object.assign(chat[chat.length - 1], { a: res.answer, ok: res.ok, at: Date.now(), proposals: res.proposals || [], model: res.model ? `${res.model} · ${elapsed < 1 ? elapsed.toFixed(2) : Math.round(elapsed)} s` : "" });
+  document.getElementById("send").disabled = false;
+  renderChat(false);
+  document.getElementById("q").focus();
+}
+document.getElementById("chips").innerHTML = CHIPS.map(([t], i) => `<button class="chip" type="button" data-chip="${i}">${esc(t)}</button>`).join("");
+document.getElementById("chips").addEventListener("click", e => {
+  const b = e.target.closest("[data-chip]"); if (!b) return;
+  const [, q, lt] = CHIPS[+b.dataset.chip]; askAI(q, lt);
+});
+document.getElementById("askform").addEventListener("submit", e => { e.preventDefault(); askAI(document.getElementById("q").value, document.getElementById("lt").checked); });
+document.getElementById("q").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("askform").requestSubmit(); }
+});
+document.getElementById("newchat").addEventListener("click", () => { chat = []; renderChat(false); });
+// A suggested step runs only when the person clicks Yes, through the same /api/action as the buttons below.
+document.getElementById("msgs").addEventListener("click", async e => {
+  const yes = e.target.closest("[data-prop]"), no = e.target.closest("[data-skip]");
+  const ref = (yes || no || {}).dataset;
+  if (!ref) return;
+  const [i, j] = (ref.prop || ref.skip).split(":").map(Number), p = chat[i] && chat[i].proposals[j];
+  if (!p || p.done || Date.now() - (chat[i].at || 0) > 600000) return renderChat(false);
+  if (no) { p.done = "Not done (you said no)."; return renderChat(false); }
+  if (!confirm(`Run this now?
+
+${p.label}`)) return;
+  const r = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", "X-Panel-Token": TOKEN },
+                                         body: JSON.stringify({ id: p.id }) }).catch(() => null);
+  p.done = r && r.ok ? "Started: see 'What happened' below for the result." : `The panel did not run it (${r ? "HTTP " + r.status : "no answer"}).`;
+  renderChat(false); poll();
+});
+renderChat(false);
+
+let desktopBusy = false;
+async function desktopRequest(body) {
+  const r = await fetch('/api/desktop', {method:'POST', headers:{'Content-Type':'application/json', 'X-Panel-Token':TOKEN}, body:JSON.stringify(body)});
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+document.getElementById('desktop-enabled').addEventListener('change', async e => {
+  desktopBusy = true;
+  e.target.disabled = true;
+  const note = document.getElementById('desktop-note');
+  try {
+    const result = await desktopRequest({enabled:e.target.checked});
+    note.textContent = result.enabled ? 'VM down + recovery' : 'Off';
+  } catch {
+    e.target.checked = !e.target.checked;
+    note.textContent = 'Could not save';
+  } finally {desktopBusy = false; pollAgents();}
+});
+document.getElementById('desktop-test').addEventListener('click', async e => {
+  e.target.disabled = true;
+  try {
+    await desktopRequest({test:true});
+    document.getElementById('desktop-note').textContent = 'Test queued — check your desktop';
+  } catch {document.getElementById('desktop-note').textContent = 'Could not queue test';}
+  finally {setTimeout(pollAgents, 2000);}
+});
+let lastAlerts = "";
+async function pollAgents() {
+  let a;
+  try { a = await (await fetch("/api/agents", { cache: "no-store" })).json(); } catch { return; }
+  document.getElementById("aiinfo").textContent = !a.ready ? "Agents not installed: run agents\\setup.cmd"
+    : `AI: ${a.provider || "model from agents\\.env"}`;
+  document.getElementById("wstate").innerHTML = !a.ready ? "" : a.watcher ? pill("ok", "watching every 30 s")
+    : `${pill("bad", "watcher stopped")} <button class="linkbtn" id="wstart" type="button">start</button>`;
+  if (!desktopBusy) {
+    const d = a.desktop || {};
+    document.getElementById('desktop-enabled').checked = !!d.enabled;
+    document.getElementById('desktop-enabled').disabled = !d.supported;
+    document.getElementById('desktop-test').disabled = !d.supported || !d.enabled;
+    if (!d.supported) document.getElementById('desktop-note').textContent = 'Windows only';
+  }
+  const sig = JSON.stringify(a.alerts);
+  if (sig === lastAlerts) return;
+  lastAlerts = sig;
+  const cls = x => x.event === "RECOVERED" ? "rec" : x.event === "EXPLAIN" || x.event === "NOTED" ? "exp" : x.level;
+  const word = x => x.event === "RECOVERED" ? '<b class="ok-t">Recovered</b>' : x.event === "EXPLAIN" ? "<b>AI explanation</b>" : x.event === "NOTED" ? "<b>Incident noted</b>"
+    : x.level === "crit" ? '<b class="bad-t">Alert</b>' : '<b class="warn-t">Warning</b>';
+  document.getElementById("alerts").innerHTML = a.alerts.length ? a.alerts.map(x =>
+    `<li class="${cls(x)}"><span class="muted">${esc(x.day.slice(5))} ${esc(x.at)}</span> · ${word(x)}<div>${esc(x.text)}</div></li>`).join("")
+    : '<li class="muted" style="border:0">No alerts yet. The watcher checks every 30 s and writes here when something breaks or recovers.</li>';
+}
+document.addEventListener("click", async e => {
+  if (e.target.id !== "wstart") return;
+  e.target.disabled = true;
+  await fetch("/api/watcher", { method: "POST", headers: { "X-Panel-Token": TOKEN } }).catch(() => null);
+  setTimeout(pollAgents, 3000);
+});
+pollAgents();
+setInterval(pollAgents, 10000);
 </script>
 </body>
 </html>

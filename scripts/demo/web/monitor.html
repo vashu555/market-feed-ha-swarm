@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HA Lab Monitor</title>
+<style>
+:root {
+  --bg: #f5f6f8; --card: #ffffff; --ink: #1b1f24; --muted: #5f6b7a; --line: #dfe3e8; --soft: #eef1f4;
+  --ok: #1f8a4c; --ok-bg: #e3f4ea; --warn: #9a6400; --warn-bg: #fdf0d5; --bad: #c23b32; --bad-bg: #fbe4e2;
+  --info: #2f5fb3; --info-bg: #e3ecfb; --accent: #2f5fb3; --code: #f3f5f8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --card: #1a1e24; --ink: #e6e9ed; --muted: #a3aebb; --line: #2b313a; --soft: #222831;
+    --ok: #5cc98b; --ok-bg: #173325; --warn: #e7b450; --warn-bg: #3a2d12; --bad: #f07a70; --bad-bg: #3d1d1b;
+    --info: #86aef0; --info-bg: #1b2b45; --accent: #86aef0; --code: #14181d;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px 24px 8px; max-width: 1500px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0; display: flex; align-items: center; gap: 12px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+h3 { font-size: 15px; margin: 0 0 8px; }
+nav { display: flex; gap: 4px; padding: 0 20px; max-width: 1500px; margin: 0 auto; overflow-x: auto; }
+nav button { border: 0; background: none; color: var(--muted); font: inherit; padding: 9px 14px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+nav .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 12px; text-align: center; }
+main { padding: 20px 24px 40px; max-width: 1500px; margin: 0 auto; }
+.view { display: none; gap: 18px; } .view.on { display: grid; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 1100px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.pill { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 3px 12px; background: var(--soft); border: 1px solid var(--line); white-space: nowrap; font-size: 13px; }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.pill.ok { background: var(--ok-bg); border-color: transparent; } .pill.ok::before { background: var(--ok); }
+.pill.bad { background: var(--bad-bg); border-color: transparent; } .pill.bad::before { background: var(--bad); }
+.pill.warn { background: var(--warn-bg); border-color: transparent; } .pill.warn::before { background: var(--warn); }
+.banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-radius: 10px; background: var(--info-bg); color: var(--info); }
+.banner.bad { background: var(--bad-bg); color: var(--bad); } .banner.ok { background: var(--ok-bg); color: var(--ok); }
+button.btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--soft); color: var(--ink); border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.btn.danger { color: var(--bad); }
+button.btn:disabled { opacity: .5; cursor: default; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 6px 8px; }
+td { border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+.scroll { overflow-x: auto; }
+.bar { height: 7px; border-radius: 4px; background: var(--soft); overflow: hidden; margin-top: 3px; }
+.bar > i { display: block; height: 100%; background: var(--ok); }
+.bar > i.warn { background: var(--warn); } .bar > i.bad { background: var(--bad); }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 14px; }
+.problems li { margin: 4px 0; }
+.problems { margin: 0; padding-left: 18px; }
+pre.log { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; max-height: 62vh; overflow: auto; font: 12.5px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-all; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 12px; }
+.controls label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+select, input[type=text] { font: inherit; font-size: 14px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.switch input { width: 38px; height: 20px; appearance: none; background: var(--line); border-radius: 10px; position: relative; cursor: pointer; transition: background .15s; margin: 0; }
+.switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
+.switch input:checked { background: var(--ok); } .switch input:checked::after { left: 20px; }
+.hist li { margin: 0 0 10px; } .hist { list-style: none; padding: 0; margin: 0; }
+.hist .when { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.hist ul { margin: 3px 0 0; padding-left: 18px; font-size: 13.5px; }
+mark { background: var(--warn-bg); color: inherit; }
+.ctrname { font-family: Consolas, monospace; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>HA Lab Monitor <span id="overall" class="pill">loading</span></h1>
+    <div class="small muted" id="digestinfo"></div>
+    <div class="small"><a href="/">Control panel</a></div>
+  </div>
+  <nav id="tabs">
+    <button data-v="overview" class="on">Overview</button>
+    <button data-v="containers">Containers</button>
+    <button data-v="swarm">Swarm</button>
+    <button data-v="logs">Logs</button>
+    <button data-v="alerts">Alerts</button>
+    <button data-v="notify">Notifications</button>
+  </nav>
+</header>
+<main>
+  <div id="askpush" class="banner" hidden>
+    <span><b>Turn on push notifications in this browser?</b> You'll get one summary every 30 seconds when something in the HA lab fails or recovers.</span>
+    <span><button class="btn primary" id="askyes">Yes, turn on</button> <button class="btn" id="askno">Not now</button></span>
+  </div>
+
+  <section class="view on" id="v-overview">
+    <div id="probcard" class="card"></div>
+    <div class="grid3" id="vmcards"></div>
+  </section>
+
+  <section class="view" id="v-containers"><div class="grid3" id="ctrcards"></div></section>
+
+  <section class="view" id="v-swarm">
+    <div class="grid2">
+      <div class="card"><h2>Nodes</h2><div class="scroll"><table id="nodes"></table></div></div>
+      <div class="card"><h2>Services</h2><div class="scroll"><table id="services"></table></div></div>
+    </div>
+    <div class="card"><h2>Running tasks</h2><div class="scroll"><table id="tasks"></table></div></div>
+    <div class="card"><h2>Recent container events <span class="muted small">(last 3 minutes, from each machine)</span></h2><div class="scroll"><table id="events"></table></div></div>
+  </section>
+
+  <section class="view" id="v-logs">
+    <div class="card">
+      <div class="controls">
+        <label>Source<select id="lmode"><option value="ctr">One container (one VM)</option><option value="svc">Whole service (all VMs)</option></select></label>
+        <label id="lvmw">Machine<select id="lvm"></select></label>
+        <label id="lctrw">Container<select id="lctr"></select></label>
+        <label id="lsvcw" hidden>Service<select id="lsvc"></select></label>
+        <label>Since<select id="lmin"><option value="10">10 min</option><option value="60" selected>1 hour</option><option value="360">6 hours</option><option value="1440">24 hours</option></select></label>
+        <label id="llinesw">Lines<select id="llines"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select></label>
+        <label>Show only lines with<input type="text" id="lfilter" placeholder="e.g. POST /api/trades"></label>
+        <label class="switch"><input type="checkbox" id="lhide" checked> <span>hide health checks</span></label>
+        <button class="btn primary" id="lload">Load</button>
+        <button class="btn" id="lorders" title="Buy and sell orders from the trading page, all VMs">Show orders</button>
+        <label class="switch"><input type="checkbox" id="lauto"> <span>refresh every 10 s</span></label>
+      </div>
+      <div class="small muted" id="lmeta">Only HA-lab containers (names starting market_) can be read. Secrets in log lines are masked. Orders appear in the <b>api</b> logs as <code>POST /api/trades</code> (201 = new order); the Redis journals and Postgres do not log each order.</div>
+      <pre class="log" id="lout"></pre>
+    </div>
+  </section>
+
+  <section class="view" id="v-alerts">
+    <div class="card"><h2>Alert history</h2><ul class="hist" id="hist"></ul></div>
+  </section>
+
+  <section class="view" id="v-notify">
+    <div class="grid2">
+      <div class="card">
+        <h2>This browser</h2>
+        <p id="thisstate" class="muted">Checking…</p>
+        <p><button class="btn primary" id="subon">Turn on notifications here</button> <button class="btn" id="suboff">Turn off here</button></p>
+        <p class="small muted">Works in Chrome, Edge and Firefox on this PC. Other devices can subscribe once they can open this page over HTTPS.</p>
+      </div>
+      <div class="card">
+        <h2>Sending</h2>
+        <label class="switch"><input type="checkbox" id="pushall"> <span>Push alerts to subscribers</span></label>
+        <p class="small muted">Checks every 2 seconds; one notification every 30 seconds gathers every new failure and recovery. Problems still open are repeated every 10 minutes.</p>
+        <p><button class="btn" id="testall">Send a test to all</button> <span id="testres" class="small muted"></span></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Subscribers</h2>
+      <div class="scroll"><table id="subs"></table></div>
+      <p class="small muted">A subscriber gets pushes until it is switched off or deleted here, or its browser withdraws the subscription.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const TOKEN = "__PANEL_TOKEN__";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const post = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Panel-Token": TOKEN}, body: JSON.stringify(body || {})});
+const ago = t => { if (!t) return "never"; const s = Math.max(0, Math.round(Date.now()/1000 - t)); return s < 60 ? s + " s ago" : s < 3600 ? Math.round(s/60) + " min ago" : Math.round(s/3600) + " h ago"; };
+const clock = t => new Date(t * 1000).toLocaleString([], {hour: "2-digit", minute: "2-digit", second: "2-digit", day: "2-digit", month: "short"});
+const VMNAME = {mumbai: "Mumbai", hyderabad: "Hyderabad", micro: "Micro (witness)", cluster: "Cluster"};
+let S = null, M = null;
+
+// ---------- tabs (#hash keeps the tab) ----------
+function show(v) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
+  if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
+  if (v === "logs") fillLogPickers();
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => show(b.dataset.v));
+show((location.hash || "#overview").slice(1).replace("alerts", "alerts") in {overview:1,containers:1,swarm:1,logs:1,alerts:1,notify:1} ? location.hash.slice(1) || "overview" : "overview");
+
+// ---------- data ----------
+async function refresh() {
+  try {
+    [S, M] = await Promise.all([fetch("/api/state", {cache: "no-store"}).then(r => r.json()),
+                                fetch("/api/mon/state", {cache: "no-store"}).then(r => r.json())]);
+  } catch { $("#overall").className = "pill bad"; $("#overall").textContent = "panel not answering"; return; }
+  render();
+}
+function statusClass(st) { return /Restarting|unhealthy|Exited|Dead|Created/.test(st) ? "bad" : /Paused|starting/.test(st) ? "warn" : "ok"; }
+function pct(v) { return v == null ? "?" : Math.round(v) + "%"; }
+function bar(v) { const c = v >= 90 ? "bad" : v >= 75 ? "warn" : ""; return `<div class="bar"><i class="${c}" style="width:${Math.min(100, v || 0)}%"></i></div>`; }
+
+function render() {
+  const n = M.problems.length;
+  $("#overall").className = "pill " + (n ? "bad" : "ok");
+  $("#overall").textContent = n ? `${n} problem${n > 1 ? "s" : ""}` : "all healthy";
+  document.querySelector('#tabs [data-v="overview"]').innerHTML = "Overview" + (n ? `<span class="count">${n}</span>` : "");
+  const next = Math.max(0, Math.round(M.next_digest - Date.now()/1000));
+  const ld = M.last_digest;
+  $("#digestinfo").textContent = `Next summary in ${next} s` + (ld ? ` · last: "${ld.title}" ${ago(ld.t)}` : "") +
+    ` · push ${M.settings.push_enabled ? "on" : "OFF"} · ${M.subscribers.filter(s => s.enabled).length} subscriber(s)`;
+
+  // problems
+  $("#probcard").innerHTML = n
+    ? `<h2 class="bad">Open problems</h2><ul class="problems">${M.problems.map(p => `<li><b>${esc(p.text)}</b> <span class="muted small">since ${clock(p.since)} (${ago(p.since)})</span></li>`).join("")}</ul>`
+    : `<div class="banner ok"><b>Everything in the HA lab looks healthy.</b><span class="small">Checked every 2 seconds on all three machines.</span></div>`;
+
+  // VM cards
+  $("#vmcards").innerHTML = S.machines.map(m => {
+    const f = m.frame || {}; const r = f.resources || {}; const mem = r.memory || {};
+    const live = m.link === "live" && m.age != null && m.age < 15;
+    const ctrs = f.containers || []; const bad = ctrs.filter(c => statusClass(c.status) !== "ok").length;
+    const disk = (r.disks || []).reduce((a, d) => (d.used_percent > (a ? a.used_percent : -1) ? d : a), null);
+    const probs = M.problems.filter(p => p.machine === m.id).length;
+    return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h2 style="margin:0">${esc(m.name)}</h2><span class="pill ${!live ? "bad" : probs ? "warn" : "ok"}">${!live ? "no data" : probs ? probs + " problem(s)" : "healthy"}</span></div>
+      <div class="kv"><span class="muted">Link</span><span>${esc(m.link)}${m.age != null ? ` · frame ${m.age} s old` : ""}</span>
+      <span class="muted">Docker</span><span>${esc(f.docker || "not answering")}${f.crashed ? ' · <b class="bad">cut off (crash test)</b>' : ""}</span>
+      <span class="muted">Containers</span><span>${ctrs.length} HA-lab · ${bad ? `<b class="bad">${bad} not healthy</b>` : '<span class="ok">all up</span>'}</span>
+      ${f.lb ? `<span class="muted">HAProxy</span><span>${esc(f.lb)}</span>` : ""}
+      ${f.pg ? `<span class="muted">Postgres</span><span>${esc(f.pg.name)}: ${esc(f.pg.role)}${f.pg.role === "primary" && f.pg.streaming != null ? ` · ${f.pg.streaming} standby streaming` : ""}</span>` : ""}
+      <span class="muted">CPU</span><span>${pct(r.cpu_percent)} · load ${(r.load || []).join(" ") || "?"}${bar(r.cpu_percent)}</span>
+      <span class="muted">Memory</span><span>${pct(mem.used_percent)}${bar(mem.used_percent)}</span>
+      <span class="muted">Disk</span><span>${disk ? `${esc(disk.mount)} ${pct(disk.used_percent)}` : "?"}${bar(disk ? disk.used_percent : 0)}</span></div></div>`;
+  }).join("");
+
+  // containers per VM
+  $("#ctrcards").innerHTML = S.machines.map(m => {
+    const ctrs = (m.frame || {}).containers || [];
+    return `<div class="card"><h2>${esc(m.name)}</h2>${ctrs.length ? `<table><tr><th>Container</th><th>Status</th><th></th></tr>${ctrs.map(c =>
+      `<tr><td><b>${esc(c.name)}</b><div class="ctrname muted">${esc(c.full || "")}</div></td><td><span class="pill ${statusClass(c.status)}">${esc(c.status)}</span></td>
+       <td><button class="btn" onclick='openLog(${JSON.stringify(m.id)}, ${JSON.stringify(c.full || "")})'>Logs</button></td></tr>`).join("")}</table>` : '<p class="muted">No HA-lab containers reported.</p>'}</div>`;
+  }).join("");
+
+  // swarm (view from the first live manager)
+  const view = S.machines.map(m => m.frame).find(f => f && f.nodes && f.nodes.length) || {nodes: [], services: [], tasks: []};
+  $("#nodes").innerHTML = `<tr><th>Host</th><th>Status</th><th>Availability</th><th>Manager</th></tr>` + view.nodes.map(x =>
+    `<tr><td>${esc(x.host)}</td><td><span class="pill ${x.status === "Ready" ? "ok" : "bad"}">${esc(x.status)}</span></td><td>${esc(x.avail)}</td><td>${esc(x.manager || "-")}</td></tr>`).join("");
+  $("#services").innerHTML = `<tr><th>Service</th><th>Mode</th><th>Replicas</th></tr>` + view.services.map(x => {
+    const [a, b] = x.replicas.split("/"); const ok = a === b || x.name.includes("tunnel");
+    return `<tr><td>${esc(x.name)}</td><td>${esc(x.mode)}</td><td><span class="pill ${ok ? "ok" : "bad"}">${esc(x.replicas)}</span></td></tr>`; }).join("");
+  $("#tasks").innerHTML = `<tr><th>Task</th><th>Node</th><th>State</th></tr>` + view.tasks.map(x =>
+    `<tr><td>${esc(x.name)}</td><td>${esc(x.node)}</td><td>${esc(x.state)}</td></tr>`).join("");
+  const evs = S.machines.flatMap(m => ((m.frame || {}).events || []).map(e => ({...e, vm: m.name}))).sort((a, b) => b.t - a.t);
+  $("#events").innerHTML = `<tr><th>Time</th><th>Machine</th><th>Container</th><th>Event</th></tr>` + (evs.length ? evs.map(e =>
+    `<tr><td>${clock(e.t)}</td><td>${esc(e.vm)}</td><td>${esc(e.name)}</td><td><span class="pill ${e.action === "die" ? "bad" : "ok"}">${esc(e.action)}</span></td></tr>`).join("") : `<tr><td colspan="4" class="muted">No container starts or stops in the last 3 minutes.</td></tr>`);
+
+  // alerts history
+  $("#hist").innerHTML = M.history.length ? M.history.map(h => `<li><span class="when">${clock(h.t)}</span> · <b>${esc(h.text)}</b>${h.items && h.items.length ? `<ul>${h.items.map(i => `<li class="${i.startsWith("NEW") ? "bad" : i.startsWith("OK") ? "ok" : ""}">${esc(i)}</li>`).join("")}</ul>` : ""}</li>`).join("") : '<li class="muted">No alerts yet.</li>';
+
+  // notifications
+  $("#pushall").checked = M.settings.push_enabled;
+  $("#subs").innerHTML = `<tr><th>Browser</th><th>Added</th><th>Last delivered</th><th>Push</th><th></th></tr>` + (M.subscribers.length ? M.subscribers.map(s =>
+    `<tr><td><b>${esc(s.label)}</b>${s.id === myId ? ' <span class="pill ok">this browser</span>' : ""}<div class="small muted">${esc(s.service)}${s.failures ? ` · ${s.failures} failed sends (last ${esc(s.last_status)})` : ""}</div></td>
+     <td>${clock(s.created)}</td><td>${s.last_ok ? ago(s.last_ok) : "not yet"}</td>
+     <td><label class="switch"><input type="checkbox" ${s.enabled ? "checked" : ""} onchange='setSub(${JSON.stringify(s.id)}, this.checked)'></label></td>
+     <td><button class="btn" onclick='testSub(${JSON.stringify(s.id)})'>Test</button> <button class="btn danger" onclick='delSub(${JSON.stringify(s.id)})'>Delete</button></td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">No browser has subscribed yet.</td></tr>`);
+  if ($("#v-logs").classList.contains("on")) fillLogPickers(true);
+}
+
+// ---------- logs ----------
+const SERVICES = ["api","haproxy","guard","tunnel","generator_mumbai","generator_hyderabad","redis_mumbai","redis_hyderabad","journal_mumbai","journal_hyderabad","pg_mumbai","pg_hyderabad"];
+$("#lsvc").innerHTML = SERVICES.map(s => `<option>${s}</option>`).join("");
+function fillLogPickers(keep) {
+  if (!S) return;
+  const vm = $("#lvm").value, ctr = $("#lctr").value;
+  $("#lvm").innerHTML = S.machines.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join("");
+  if (vm) $("#lvm").value = vm;
+  const m = S.machines.find(x => x.id === $("#lvm").value) || S.machines[0];
+  const ctrs = ((m && m.frame) || {}).containers || [];
+  $("#lctr").innerHTML = ctrs.map(c => `<option value="${esc(c.full)}">${esc(c.name)} — ${esc(c.status)}</option>`).join("");
+  if (keep && ctr) $("#lctr").value = ctr;
+}
+$("#lvm").onchange = () => fillLogPickers();
+$("#lmode").onchange = () => { const svc = $("#lmode").value === "svc";
+  $("#lvmw").hidden = $("#lctrw").hidden = svc; $("#lsvcw").hidden = !svc; };
+$("#lmode").onchange();
+function openLog(vm, ctr) { show("logs"); $("#lmode").value = "ctr"; $("#lmode").onchange(); fillLogPickers(); $("#lvm").value = vm; fillLogPickers(); $("#lctr").value = ctr; loadLog(); }
+let logText = "";
+async function loadLog(auto) {
+  const svc = $("#lmode").value === "svc";
+  const extra = `&minutes=${$("#lmin").value}&lines=${$("#llines").value}&grep=${encodeURIComponent($("#lfilter").value.trim())}&hidehealth=${$("#lhide").checked ? 1 : 0}`;
+  const q = svc ? `/api/mon/svclogs?service=${encodeURIComponent($("#lsvc").value)}` + extra
+                : `/api/mon/logs?vm=${encodeURIComponent($("#lvm").value)}&container=${encodeURIComponent($("#lctr").value)}` + extra;
+  if (!auto) $("#lmeta").textContent = "Loading…";
+  try {
+    const r = await fetch(q, {cache: "no-store"}); const j = await r.json();
+    logText = j.text || j.error || "";
+    $("#lmeta").textContent = (svc ? `Service market_${$("#lsvc").value}, all VMs` : `${$("#lctr").value} on ${$("#lvm").selectedOptions[0]?.text}`) +
+      ` · last ${$("#lmin").selectedOptions[0].text} · loaded ${new Date().toLocaleTimeString()}` + (j.error ? " · " + j.error : "");
+  } catch { logText = ""; $("#lmeta").textContent = "Could not load (is the panel running?)"; }
+  paintLog();
+}
+function paintLog() {
+  const f = $("#lfilter").value.trim(); const pre = $("#lout");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  const lines = logText.split("\n").filter(l => !f || l.toLowerCase().includes(f.toLowerCase()) || l.startsWith("("));
+  pre.innerHTML = lines.map(l => f && l.toLowerCase().includes(f.toLowerCase()) ? `<mark>${esc(l)}</mark>` : esc(l)).join("\n");
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+$("#lload").onclick = () => loadLog(); $("#lfilter").oninput = paintLog;
+$("#lfilter").onkeydown = e => { if (e.key === "Enter") loadLog(); };
+$("#lhide").onchange = () => loadLog();
+$("#lorders").onclick = () => { $("#lmode").value = "svc"; $("#lmode").onchange(); $("#lsvc").value = "api";
+  $("#lfilter").value = "POST /api/trades"; $("#lhide").checked = true; if (+$("#lmin").value < 60) $("#lmin").value = "60"; loadLog(); };
+setInterval(() => { if ($("#lauto").checked && $("#v-logs").classList.contains("on")) loadLog(true); }, 10000);
+
+// ---------- push ----------
+let myId = null;
+const b64ToBytes = s => { s = s.replace(/-/g, "+").replace(/_/g, "/"); s += "=".repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+async function swReg() { return navigator.serviceWorker.register("/monitor-sw.js", {scope: "/"}); }
+async function currentSub() { if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null; const r = await swReg(); return r.pushManager.getSubscription(); }
+async function updateThis() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !window.isSecureContext) {
+    $("#thisstate").textContent = "This browser can't receive push notifications from this page (needs a secure page and push support).";
+    $("#subon").disabled = $("#suboff").disabled = true; return;
+  }
+  const sub = await currentSub();
+  const r = sub ? await post("/api/mon/whoami", {endpoint: sub.endpoint}).then(r => r.json()).catch(() => ({})) : {};
+  myId = r.id || null;
+  const perm = Notification.permission;
+  $("#thisstate").innerHTML = perm === "denied" ? '<b class="bad">Notifications are blocked for this page in the browser settings.</b>'
+    : sub && myId ? `<b class="ok">On.</b> This browser is subscribed as "${esc(r.label)}"${r.enabled ? "" : " (switched off in the list)"}.`
+    : "Off. This browser is not subscribed.";
+  $("#subon").disabled = perm === "denied" || (!!sub && !!myId && r.enabled); $("#suboff").disabled = !sub;
+  const asked = localStorage.getItem("hamon-asked");
+  $("#askpush").hidden = !!(sub && myId) || perm === "denied" || asked === "no";
+}
+async function subscribe() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { localStorage.setItem("hamon-asked", "no"); return updateThis(); }
+  const key = (await (await fetch("/api/mon/vapid")).json()).key;
+  if (!key) { alertMsg("Push is not available: the panel's Python lacks the cryptography package."); return; }
+  const reg = await swReg(); await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(key)});
+  await post("/api/mon/subscribe", {subscription: sub.toJSON()});
+  localStorage.setItem("hamon-asked", "yes");
+  await refresh(); await updateThis();
+}
+async function unsubscribe() {
+  const sub = await currentSub();
+  if (sub) { await post("/api/mon/subscriber", {endpoint: sub.endpoint, delete: true}); await sub.unsubscribe(); }
+  await refresh(); await updateThis();
+}
+function alertMsg(t) { $("#testres").textContent = t; }
+async function setSub(id, on) { await post("/api/mon/subscriber", {id, enabled: on}); refresh(); updateThis(); }
+async function delSub(id) { await post("/api/mon/subscriber", {id, delete: true}); refresh(); updateThis(); }
+async function testSub(id) { const r = await (await post("/api/mon/test", {id})).json(); alertMsg(`Test: sent ${r.sent}, failed ${r.failed}`); show("notify"); refresh(); }
+$("#subon").onclick = subscribe; $("#suboff").onclick = unsubscribe; $("#askyes").onclick = subscribe;
+$("#askno").onclick = () => { localStorage.setItem("hamon-asked", "no"); $("#askpush").hidden = true; };
+$("#testall").onclick = async () => { const r = await (await post("/api/mon/test", {})).json(); alertMsg(`Test: sent ${r.sent}, failed ${r.failed}${r.error ? " · " + r.error : ""}`); refresh(); };
+$("#pushall").onchange = async e => { await post("/api/mon/settings", {push_enabled: e.target.checked}); refresh(); };
+
+refresh().then(updateThis);
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -15,3 +15,13 @@ loadtest/results/
 backups/
 # Load-test kit: testers' virtual environment
 loadtest/venv/
+
+# lab agents (local only)
+agents/.venv/
+agents/.state/
+agents/alerts.log
+agents/.env
+scripts/demo/web/panel-log.json
+scripts/demo/web/panel-log.tmp
+agents/incidents.md
+scripts/demo/web/monitor-state/

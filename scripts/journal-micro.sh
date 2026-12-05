@@ -10,6 +10,10 @@
 #      a file on this PC) and gives the same password to micro-lb-2 (/etc/market-journal/password, root only)
 #   2. starts market_journal_micro (redis, every write fsync'd before the answer, data in a volume)
 #   3. checks Mumbai and Hyderabad can reach it
+#   The start command removes /tmp/auth.conf before writing it: when this same container restarts, the
+#   kernel rule fs.protected_regular stops root from overwriting a /tmp file owned by redis, and the
+#   journal would crash-loop (found in the 2026-12-05 container crash test; the running production
+#   container keeps the old command until it is recreated at a planned time).
 # Usage (Git Bash or WSL):   scripts/journal-micro.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -49,7 +53,7 @@ else
     --restart unless-stopped -p $ADDR:$PORT:6379 -v market_journal_micro:/data \
     -v /etc/market-journal/password:/run/secrets/journal_password:ro \
     --memory 160m --log-opt max-size=10m --log-opt max-file=3 --entrypoint sh $IMAGE -c \
-    'umask 077; printf \"requirepass %s\n\" \"\$(cat /run/secrets/journal_password)\" > /tmp/auth.conf && chown redis /tmp/auth.conf && exec docker-entrypoint.sh redis-server /tmp/auth.conf --appendonly yes --appendfsync always --save \"\" --maxmemory 64mb --maxmemory-policy noeviction' >/dev/null"
+    'umask 077; rm -f /tmp/auth.conf; printf \"requirepass %s\n\" \"\$(cat /run/secrets/journal_password)\" > /tmp/auth.conf && chown redis /tmp/auth.conf && exec docker-entrypoint.sh redis-server /tmp/auth.conf --appendonly yes --appendfsync always --save \"\" --maxmemory 64mb --maxmemory-policy noeviction' >/dev/null"
   echo "     started market_journal_micro on $ADDR:$PORT"
 fi
 

@@ -11,6 +11,7 @@ Safety: listens on 127.0.0.1 only; rejects other Host headers (DNS rebinding) an
 don't carry the per-run token embedded in the page (so no other website can press the buttons).
 """
 import json
+import importlib.util
 import os
 import re
 import secrets
@@ -21,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
@@ -107,6 +109,54 @@ def short_name(n):
     return m.group(1) if m else n
 
 
+def parse_resources(lines):
+    """Validate TSV resource readings. Missing/invalid values remain unknown, never healthy zeroes."""
+    import math
+
+    def number(value, ceiling=None):
+        n = float(value)
+        if not math.isfinite(n) or n < 0 or (ceiling is not None and n > ceiling):
+            raise ValueError("invalid resource reading")
+        return n
+
+    r = {"disks": []}
+    for line in lines:
+        p = line.split("\t")
+        try:
+            if p[0] == "resource_at":
+                r["observed_at"] = number(p[1])
+            elif p[0] == "resource_cpu":
+                cpu = number(p[1], 100) if p[1] else None
+                window, cores = number(p[2]), int(p[3])
+                loads = [number(v) for v in p[4:7]]
+                uptime = number(p[7])
+                if cores < 1 or len(loads) != 3:
+                    raise ValueError("invalid CPU metadata")
+                r.update(cpu_percent=cpu if window > 0 else None, cpu_sample_seconds=window,
+                         cores=cores, load=loads, uptime_seconds=uptime)
+            elif p[0] == "resource_mem":
+                total, available, swap, free = [int(v) * 1024 for v in p[1:5]]
+                if total <= 0 or not 0 <= available <= total or not 0 <= free <= swap:
+                    raise ValueError("invalid memory reading")
+                r["memory"] = {"total_bytes": total, "available_bytes": available,
+                               "used_bytes": total - available, "used_percent": 100 * (total - available) / total}
+                r["swap"] = {"total_bytes": swap, "used_bytes": swap - free,
+                             "used_percent": 100 * (swap - free) / swap if swap else None}
+            elif p[0] == "resource_disk":
+                total, used, available = [int(v) * 1024 for v in p[2:5]]
+                # GNU df rounds Use% upward; reserved blocks are excluded from available space.
+                percent = number(p[5], 100)
+                inodes = number(p[6], 100) if p[6] != "-" else None
+                if total <= 0 or not 0 <= used <= total or not 0 <= available <= total or not p[7].startswith("/"):
+                    raise ValueError("invalid filesystem reading")
+                r["disks"].append({"mount": p[7], "filesystem": p[1], "total_bytes": total,
+                                   "used_bytes": used, "available_bytes": available,
+                                   "used_percent": percent, "inode_percent": inodes})
+        except (IndexError, ValueError, OverflowError):
+            continue
+    return r
+
+
 def parse(lines):
     f = {"nodes": [], "services": [], "tasks": [], "containers": [], "slots": [], "events": [],
          "tunnel": None, "tunnel_paused": False, "lb": "", "feed": None, "peers": "", "host": "",
@@ -127,7 +177,7 @@ def parse(lines):
             elif k == "task":
                 f["tasks"].append({"name": short_name(p[1]), "node": p[2], "state": p[3]})
             elif k == "ctr":
-                f["containers"].append({"name": short_name(p[1]), "status": p[2]})
+                f["containers"].append({"name": short_name(p[1]), "full": p[1], "status": p[2]})
             elif k == "slot":
                 # pool: api_local (this VM's APIs, used first) or api_remote (the other VM's, backup)
                 f["slots"].append({"name": p[1], "status": p[2], "pool": p[3] if len(p) > 3 else ""})
@@ -160,6 +210,7 @@ def parse(lines):
                 f["glog"].append(p[1])     # a guard log line about the database
         except (IndexError, ValueError):
             pass
+    f["resources"] = parse_resources(lines)
     f["containers"].sort(key=lambda c: c["name"])
     f["tasks"].sort(key=lambda c: c["name"])
     return f
@@ -214,10 +265,47 @@ RUNNING = set()
 LOG_LOCK = threading.Lock()
 
 
+LOG_FILE = HERE / "panel-log.json"   # "What happened" survives a panel restart (git-ignored; local only)
+
+
 def log(entry):
     with LOG_LOCK:
+        # After a restart the guards' last 2 minutes of lines arrive again: skip ones the saved log already has.
+        if entry.get("id") == "guard" and any(e.get("id") == "guard" and e.get("start") == entry.get("start")
+                                               and e.get("out") == entry.get("out") for e in LOG[-60:]):
+            return
         LOG.append(entry)
-        del LOG[:-60]
+        del LOG[:-200]
+
+
+def load_log():
+    try:
+        saved = json.loads(LOG_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    with LOG_LOCK:
+        for e in saved[-200:]:
+            if isinstance(e, dict) and "start" in e:
+                if e.get("status") == "running":      # the panel stopped while it ran: no result known
+                    e.update(status="failed", out=(e.get("out") or "") + " (panel restarted before it finished)")
+                LOG.append(e)
+
+
+def save_log_loop():
+    """Write the log to disk whenever it changes (button results are filled in after the entry is added)."""
+    last = None
+    while True:
+        with LOG_LOCK:
+            snap = json.dumps(LOG)
+        if snap != last:
+            try:
+                tmp = LOG_FILE.with_suffix(".tmp")
+                tmp.write_text(snap, encoding="utf-8")
+                tmp.replace(LOG_FILE)
+                last = snap
+            except OSError:
+                pass
+        time.sleep(3)
 
 
 # The guard's database decisions, copied into "What happened" once each. Every frame repeats the
@@ -566,6 +654,199 @@ def do_action(aid):
         RUNNING.discard(aid)
 
 
+# ---------- AI agents (agents/: read-only, run in their own Python environment) ----------
+REPO = HERE.parents[2]
+AGENTS_DIR = REPO / "agents"
+# Local helpers use only the standard library; the panel needs no ADK imports.
+sys.path.append(str(AGENTS_DIR))
+from panel_answers import answer as live_answer
+import monitor as MONITOR   # failure detection, 30 s push digest, logs (monitor.py)
+
+_desktop_spec = importlib.util.spec_from_file_location("ha_desktop", AGENTS_DIR / "desktop_notify.py")
+DESKTOP = importlib.util.module_from_spec(_desktop_spec)
+_desktop_spec.loader.exec_module(DESKTOP)
+AGENT_PY = AGENTS_DIR / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+HEARTBEAT = AGENTS_DIR / ".state" / "watch.heartbeat"
+ALERTS_LOG = AGENTS_DIR / "alerts.log"
+CHAT_SLOTS = threading.Semaphore(2)     # at most 2 questions at a time (free-tier rate limits)
+WATCHER = {"proc": None, "started_here": False}
+
+
+def agents_ready():
+    return AGENT_PY.exists() and (AGENTS_DIR / "ask.py").exists()
+
+
+def watcher_alive():
+    try:
+        return time.time() - HEARTBEAT.stat().st_mtime < 90
+    except OSError:
+        return False
+
+
+def start_watcher():
+    """Start agents/watch.py in the background unless one already runs (it ends when this panel ends)."""
+    if not agents_ready() or watcher_alive():
+        return
+    WATCHER["proc"] = subprocess.Popen([str(AGENT_PY), "watch.py", "--parent-pid", str(os.getpid())], cwd=AGENTS_DIR,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    WATCHER["started_here"] = True
+    CHILDREN.append(WATCHER["proc"])
+
+
+def watcher_keeper():
+    """Keep one watcher running: after a panel restart the old one stops (its panel is gone) a little later."""
+    while True:
+        time.sleep(60)
+        if not watcher_alive():
+            try:
+                start_watcher()
+            except OSError:
+                pass
+
+
+def agent_provider():
+    """Which model provider agents/.env selects (never the key)."""
+    try:
+        for line in (AGENTS_DIR / ".env").read_text(encoding="utf-8").splitlines():
+            if line.startswith("LAB_AGENT_PROVIDER="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def read_alerts(limit=40):
+    """agents/alerts.log, newest first: {at, event, level, text}. Explanations' extra lines join their entry."""
+    try:
+        lines = ALERTS_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        if re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d IST  ", line):
+            rest = line[25:]
+            out.append({"at": line[11:19], "day": line[:10], "event": rest[:9].strip(), "level": rest[10:14].strip(),
+                        "text": rest[16:]})
+        elif out and line.strip():
+            out[-1]["text"] += "\n" + line.strip()
+    return out[::-1][:limit]
+
+
+# Read-only token for the agents' tools (logs, sudo log, database check). It can only read; button presses need
+# TOKEN, which never leaves the page. Written to agents/.state on start, so the agents' Python can find it.
+READ_TOKEN = secrets.token_urlsafe(24)
+READ_TOKEN_FILE = AGENTS_DIR / ".state" / "panel-read-token"
+LOG_SERVICES = {"api", "haproxy", "guard", "tunnel"} | {f"{s}_{v}" for s in ("generator", "redis", "journal", "pg", "vmtunnel")
+                                                       for v in ("mumbai", "hyderabad")}
+# The panel's own constant read-only queries, left out of the sudo log so people's commands stand out.
+SUDO_LAB = r"docker|market|mkt-|netbird|iptables|origin-lock|reboot|shutdown|poweroff|systemctl (start|stop|restart) docker"
+# Also Oracle Cloud's own agent (snap_daemon) and these log queries themselves.
+SUDO_NOISE = (r"mkt-state|docker (ps|node ls|service ls|service ps|service logs|inspect|info|exec -u postgres)|psql -XAtq|"
+              r"pam_unix|session (opened|closed)|snap_daemon|oracle-cloud-agent|journalctl _COMM=sudo")
+# Actions the AI may PROPOSE (a person still clicks Yes): only undo / recovery steps, nothing that breaks.
+SAFE_ACTIONS = {"unfreeze:mumbai", "unfreeze:hyderabad", "uncrash:mumbai", "uncrash:hyderabad",
+                "activate:mumbai", "activate:hyderabad", "voter_on"}
+
+
+def write_read_token():
+    try:
+        READ_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        READ_TOKEN_FILE.write_text(f"{PORT} {READ_TOKEN}", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def minutes_arg(q, default=60):
+    try:
+        return max(1, min(int(q.get("minutes", [default])[0]), 1440))
+    except ValueError:
+        return default
+
+
+def read_logs(q):
+    svc = q.get("service", [""])[0]
+    if svc not in LOG_SERVICES:
+        return 400, {"error": f"service must be one of: {', '.join(sorted(LOG_SERVICES))}"}
+    ok, out = mgr(f"sudo docker service logs --since {minutes_arg(q)}m --timestamps --no-trunc market_{svc} 2>&1 | tail -n 150")
+    return 200, {"ok": ok, "text": out or "(no log lines in that window)"}
+
+
+def read_sudo_log(q):
+    m = {"mumbai": MUM, "hyderabad": HYD, "micro": MIC}.get(q.get("machine", [""])[0])
+    if not m:
+        return 400, {"error": "machine must be mumbai, hyderabad or micro"}
+    # Only lab-related commands: the VMs also host other projects, whose commands must not reach a model.
+    rc, out = run(m, f"sudo journalctl _COMM=sudo --since '-{minutes_arg(q)}min' --no-pager -o short-iso 2>/dev/null "
+                     f"| grep -E '{SUDO_LAB}' | grep -Ev '{SUDO_NOISE}' | tail -n 80", timeout=40)
+    return 200, {"ok": rc in (0, 1), "text": out or "(no sudo commands in that window, apart from the panel's own reads)"}
+
+
+def read_db_check(q):
+    lines = []
+    for vm in (MUM, HYD):
+        row = pg_sql(vm, "select pg_is_in_recovery(), (select count(*) from trades), (select max(created_at) from trades), "
+                         "(select count(*) from trades where created_at > now() - interval '1 hour')", db="trades")
+        if not row:
+            lines.append(f"{vm['name']}: no answer from its Postgres")
+            continue
+        rec, total, last, hour = (row.split("|") + ["", "", "", ""])[:4]
+        lines.append(f"{vm['name']}: {'standby' if rec == 't' else 'PRIMARY'}; {total} trades; last at {last} UTC; "
+                     f"{hour} in the last hour")
+        if rec == "f":
+            rep = pg_sql(vm, "select application_name, state, sync_state, coalesce(replay_lag::text, '0') from pg_stat_replication")
+            lines.append("  replication from it: " + ("; ".join(r.replace("|", " ") for r in rep.splitlines()) or "NO standby connected"))
+    return 200, {"ok": True, "text": "\n".join(lines)}
+
+
+READ_ROUTES = {"/api/logs": read_logs, "/api/sudolog": read_sudo_log, "/api/dbcheck": read_db_check}
+
+
+def agents_json():
+    return {"desktop": DESKTOP.status(), "ready": agents_ready(), "watcher": watcher_alive(), "watcher_here": WATCHER["started_here"],
+            "provider": agent_provider(), "alerts": read_alerts()}
+
+
+def ask_agent(question, history, loadtest):
+    """One question to agents/ask.py. Earlier turns of this chat go in as context, so follow-ups work."""
+    question = question.strip()[:2000]
+    if not loadtest:
+        local = live_answer(question, state_json)
+        if local is not None:
+            return {"ok": True, "answer": local, "model": "Local panel", "proposals": []}
+    if not agents_ready():
+        return {"ok": False, "answer": "The agents are not installed: run agents\\setup.cmd once."}
+    text = question
+    turns = [h for h in history if isinstance(h, dict)][-3:]
+    if turns:
+        text = ("Earlier in this conversation:\n" +
+                "\n".join(f"Q: {str(h.get('q', ''))[:500]}\nA: {str(h.get('a', ''))[:1500]}" for h in turns) +
+                f"\n\nNow answer this (check your tools for current facts): {question}")
+    if not CHAT_SLOTS.acquire(blocking=False):
+        return {"ok": False, "answer": "Two questions are already running. Wait for one to finish."}
+    try:
+        cmd = [str(AGENT_PY), "ask.py"] + (["--loadtest"] if loadtest else []) + [text]
+        p = subprocess.run(cmd, cwd=AGENTS_DIR, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=240, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "answer": "No answer within 4 minutes (the model provider may be slow or rate-limited)."}
+    finally:
+        CHAT_SLOTS.release()
+    model = re.search(r"\(model: ([^)]+)\)", p.stderr or "")
+    proposals = []
+    for line in (p.stderr or "").splitlines():
+        if line.startswith("(proposal: ") and line.endswith(")"):
+            try:
+                x = json.loads(line[11:-1])
+            except ValueError:
+                continue
+            aid = str(x.get("action", ""))
+            if aid in SAFE_ACTIONS and aid in ACTIONS and aid not in [y["id"] for y in proposals]:
+                proposals.append({"id": aid, "label": ACTIONS[aid][0], "reason": str(x.get("reason", ""))[:300]})
+    err = "\n".join(l for l in (p.stderr or "").splitlines() if not l.startswith(("(model:", "(proposal:"))).strip()
+    answer = (p.stdout or "").strip() or err or "(no answer)"
+    return {"ok": p.returncode == 0, "answer": answer, "model": model.group(1) if model else "", "proposals": proposals}
+
+
 # ---------- HTTP ----------
 def state_json():
     now = time.time()
@@ -606,17 +887,72 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, html, "text/html")
         if self.path == "/api/state":
             return self.send(200, json.dumps(state_json()))
+        if self.path == "/api/agents":
+            return self.send(200, json.dumps(agents_json()))
+        path, _, query = self.path.partition("?")
+        # ---- monitor (read-only) ----
+        if path == "/monitor":
+            html = (HERE / "monitor.html").read_text(encoding="utf-8").replace("__PANEL_TOKEN__", TOKEN)
+            return self.send(200, html, "text/html")
+        if path == "/monitor-sw.js":
+            return self.send(200, (HERE / "monitor-sw.js").read_text(encoding="utf-8"), "text/javascript")
+        if path == "/api/mon/state":
+            return self.send(200, json.dumps(MONITOR.state()))
+        if path == "/api/mon/vapid":
+            return self.send(200, json.dumps({"key": MONITOR.vapid_public()}))
+        if path in ("/api/mon/logs", "/api/mon/svclogs"):
+            q = urllib.parse.parse_qs(query)
+            if path == "/api/mon/svclogs":
+                code, body = read_logs(q)
+            else:
+                try:
+                    code, body = MONITOR.container_logs(q.get("vm", [""])[0], q.get("container", [""])[0],
+                                                        q.get("lines", ["200"])[0], q.get("minutes", ["60"])[0])
+                except ValueError:
+                    code, body = 400, {"error": "lines and minutes must be numbers"}
+            if body.get("text"):
+                body["text"] = MONITOR.mask(body["text"])
+            return self.send(code, json.dumps(body))
+        if path in READ_ROUTES:
+            if self.headers.get("X-Read-Token") != READ_TOKEN:
+                return self.send(403, '{"error":"forbidden"}')
+            code, body = READ_ROUTES[path](urllib.parse.parse_qs(query))
+            return self.send(code, json.dumps(body))
         self.send(404, '{"error":"not found"}')
 
     def do_POST(self):
         if not self.host_ok() or self.headers.get("X-Panel-Token") != TOKEN:
             return self.send(403, '{"error":"forbidden"}')
-        if self.path != "/api/action":
+        if self.path not in ("/api/action", "/api/chat", "/api/watcher", "/api/desktop") and not self.path.startswith("/api/mon/"):
             return self.send(404, '{"error":"not found"}')
         try:
-            aid = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}").get("id")
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200_000)) or b"{}")
         except ValueError:
-            aid = None
+            body = {}
+        if self.path.startswith("/api/mon/"):
+            return self.monitor_post(body if isinstance(body, dict) else {})
+        if self.path == "/api/desktop":
+            if not isinstance(body, dict):
+                return self.send(400, '{"error":"expected an object"}')
+            if type(body.get("enabled")) is bool:
+                try:
+                    return self.send(200, json.dumps(DESKTOP.set_enabled(body["enabled"])))
+                except OSError:
+                    return self.send(500, '{"error":"could not save notification setting"}')
+            if body.get("test") is True:
+                accepted = DESKTOP.notify("HA Lab: test notification", "Desktop alerts are enabled. This is a test; no VM outage was detected.")
+                return self.send(202 if accepted else 409, json.dumps({"ok": accepted}))
+            return self.send(400, '{"error":"expected enabled boolean or test=true"}')
+        if self.path == "/api/chat":
+            q = str(body.get("q", ""))
+            if not q.strip():
+                return self.send(400, '{"error":"empty question"}')
+            hist = body.get("history") if isinstance(body.get("history"), list) else []
+            return self.send(200, json.dumps(ask_agent(q, hist, bool(body.get("loadtest")))))
+        if self.path == "/api/watcher":
+            start_watcher()
+            return self.send(202, '{"ok":true}')
+        aid = body.get("id") if isinstance(body, dict) else None
         if aid not in ACTIONS:
             return self.send(400, '{"error":"unknown action"}')
         with LOG_LOCK:
@@ -625,6 +961,33 @@ class Handler(BaseHTTPRequestHandler):
             RUNNING.add(aid)
         threading.Thread(target=do_action, args=(aid,), daemon=True).start()
         self.send(202, '{"ok":true}')
+
+    def monitor_post(self, body):
+        p = self.path
+        if p == "/api/mon/subscribe":
+            try:
+                s = MONITOR.add_subscriber(body.get("subscription"), self.headers.get("User-Agent", ""))
+            except ValueError as e:
+                return self.send(400, json.dumps({"error": str(e)}))
+            return self.send(200, json.dumps({"id": s["id"], "label": s["label"]}))
+        if p == "/api/mon/whoami":
+            s = next((x for x in MONITOR.subscribers() if x["endpoint"] == body.get("endpoint")), None)
+            return self.send(200, json.dumps({"id": s["id"], "label": s["label"], "enabled": s.get("enabled", True)} if s else {}))
+        if p == "/api/mon/subscriber":
+            enabled = body.get("enabled") if type(body.get("enabled")) is bool else None
+            s = MONITOR.update_subscriber(str(body.get("id", "")), enabled=enabled, delete=body.get("delete") is True,
+                                          endpoint=body.get("endpoint"))
+            return self.send(200 if s else 404, json.dumps({"ok": bool(s)}))
+        if p == "/api/mon/test":
+            sid = body.get("id") or None
+            r = MONITOR.send_all({"title": "HA Lab: test notification", "tag": "ha-lab-test", "url": "/monitor#notify",
+                                  "body": "Push alerts work in this browser. This is a test; nothing failed."}, only_id=sid)
+            return self.send(200, json.dumps(r))
+        if p == "/api/mon/settings":
+            if type(body.get("push_enabled")) is not bool:
+                return self.send(400, '{"error":"expected push_enabled boolean"}')
+            return self.send(200, json.dumps(MONITOR.set_setting("push_enabled", body["push_enabled"])))
+        return self.send(404, '{"error":"not found"}')
 
 
 class Server(ThreadingHTTPServer):
@@ -653,10 +1016,18 @@ def bind_free_port():
 
 def main():
     srv = bind_free_port()
+    write_read_token()
+    load_log()
+    threading.Thread(target=save_log_loop, daemon=True).start()
     for m in MACHINES:
         threading.Thread(target=watch, args=(m,), daemon=True).start()
+    MONITOR.start(state_json, run, MACHINES)
     url = f"http://127.0.0.1:{PORT}/"
     print(f"Market lab control panel: {url}   (Ctrl+C to stop)", flush=True)
+    start_watcher()
+    threading.Thread(target=watcher_keeper, daemon=True).start()
+    if WATCHER["started_here"]:
+        print("Lab watcher started in the background (agents/watch.py); alerts go to agents/alerts.log.", flush=True)
     if "--no-browser" not in sys.argv:
         webbrowser.open(url)
     try:

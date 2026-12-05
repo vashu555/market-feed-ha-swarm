@@ -24,6 +24,8 @@ To build the cluster from nothing, see [SETUP.md](SETUP.md).
 | [docs/CLOUDFLARE-TUNNEL.md](docs/CLOUDFLARE-TUNNEL.md) | One HTTPS address for both VMs: setup steps, every code change and why |
 | [docs/TRADING-DB.md](docs/TRADING-DB.md) | The Trade tab's Postgres: primary + standby, how failover works without etcd, test results |
 | [docs/TRADING-SYSTEM-CAPACITY.md](docs/TRADING-SYSTEM-CAPACITY.md) | Could this grow into a live options-trading system? |
+| [docs/MONITORING.md](docs/MONITORING.md) | The online HA Lab Monitor (dashboard, logs, push alerts) and the PC panel's monitor |
+| [docs/HA-LAB-AGENT.md](docs/HA-LAB-AGENT.md) | The lab agents: rule-based watcher, lab-doctor and load-test analyst ([agents/](agents/)) |
 | [docs/explainer.html](docs/explainer.html) | The longer illustrated explainer (download and open in a browser) |
 | [scripts/demo/](scripts/demo/) | Live demo: three machine views + a control panel that breaks things (terminal windows, or one web page) |
 
@@ -99,6 +101,9 @@ SSH users: `ubuntu` on both VMs, `opc` on the micro VM. Keys are not in this rep
 | [scripts/release.sh](scripts/release.sh) | Build once on Mumbai, copy to Hyderabad, deploy |
 | [scripts/deploy.sh](scripts/deploy.sh) | Apply `stack.yaml` / HAProxy config changes without rebuilding (keeps the running version) |
 | [scripts/demo/](scripts/demo/) | Live views and a control panel for demos |
+| [monitoring/](monitoring/) | The online HA Lab Monitor: web app, read-only Docker gate, host stats agent, deploy scripts ([docs/MONITORING.md](docs/MONITORING.md)) |
+| [agents/](agents/) | Lab agents for the PC panel: watcher (rules), lab-doctor and load-test analyst (model) |
+| [cloudflare/edge-worker.js](cloudflare/edge-worker.js) | Prepared Cloudflare Worker for one public name in front of both per-VM names (not in the live path yet) |
 | [docs/](docs/) | Write-up, concepts, test results |
 | `scripts/.env` | Your SSH keys and IPs for the scripts (not shared; template: [scripts/env.example](scripts/env.example)) |
 
